@@ -163,7 +163,7 @@ export function createPublisher(options: {
       if (!account) throw new PostRequestError("That account is no longer connected. Connect it again first.");
       const [changed] = await db
         .update(postTargets)
-        .set({ status: "scheduled", accountId: account.id, failures: 0, error: null, waitingSince: null, nextTryAt: new Date() })
+        .set({ status: "scheduled", accountId: account.id, failures: 0, error: null, alertedAt: null, waitingSince: null, nextTryAt: new Date() })
         .where(and(eq(postTargets.id, id), eq(postTargets.status, "failed")))
         .returning({ id: postTargets.id });
       if (!changed) throw new PostRequestError("This one isn't waiting for another try.");

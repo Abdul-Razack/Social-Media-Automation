@@ -28,6 +28,8 @@ export function reviewRoutes(
     links: TelegramLinks;
     /** Null when no bot is set up. */
     telegram: Pick<Telegram, "getMe"> | null;
+    /** A running plan decides how many posts a review needs. */
+    hasPlan: (userId: string) => Promise<boolean>;
     queueDrafts: (posts: { id: string; userId: string }[]) => Promise<void>;
     /** Lets the worker close a review at once when there's nothing left to write. */
     checkReviews: () => Promise<void>;
@@ -52,11 +54,11 @@ export function reviewRoutes(
 
   app.get("/api/review", async (request) => {
     const userId = request.user.id;
-    const [settings, latest, chat] = await Promise.all([
-      reviews.getSettings(userId), reviews.latest(userId), links.chatOf(userId),
+    const [settings, latest, chat, hasPlan] = await Promise.all([
+      reviews.getSettings(userId), reviews.latest(userId), links.chatOf(userId), options.hasPlan(userId),
     ]);
     return {
-      settings, latest, maxPosts: limits.maxPosts,
+      settings, latest, hasPlan, maxPosts: limits.maxPosts,
       telegram: { available: telegram !== null, linkedTo: chat?.name ?? null },
     };
   });

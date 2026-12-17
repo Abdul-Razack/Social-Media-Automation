@@ -13,10 +13,12 @@ const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 export function ReviewSettingsForm({
   settings,
   maxPosts,
+  hasPlan,
   timeZones,
 }: {
   settings: ReviewSettings;
   maxPosts: number;
+  hasPlan: boolean;
   timeZones: string[];
 }) {
   const router = useRouter();
@@ -68,11 +70,19 @@ export function ReviewSettingsForm({
           </div>
           <Field id="time" label="Time" type="time" defaultValue={settings.time} required />
           <TimeZoneSelect value={settings.timeZone} timeZones={timeZones} />
-          <Field id="posts" label="Posts each week" type="number" min={1} max={maxPosts} defaultValue={settings.posts} required />
+          {hasPlan ? (
+            <div className="grid content-start gap-1.5 text-sm">
+              <span className="font-medium">Posts each week</span>
+              <span className="py-2 text-muted">As many as your plan needs</span>
+              <input type="hidden" name="posts" value={settings.posts} />
+            </div>
+          ) : (
+            <Field id="posts" label="Posts each week" type="number" min={1} max={maxPosts} defaultValue={settings.posts} required />
+          )}
         </div>
         <label className="flex items-center gap-2 text-sm font-medium">
           <input type="checkbox" name="email" defaultChecked={settings.email} className="size-4 accent-accent" />
-          Email me when they&apos;re ready
+          Email me when they&apos;re ready, or when something needs me
         </label>
         <div className="grid gap-3 sm:justify-items-start">
           {error && <Notice tone="error">{error}</Notice>}

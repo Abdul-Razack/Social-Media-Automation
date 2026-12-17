@@ -8,6 +8,7 @@ import { loadEnv } from "./env.ts";
 import { loggerOptions } from "./logging.ts";
 import { createMailer } from "./mailer.ts";
 import { allowSlowConnections } from "./network.ts";
+import { planLimits } from "./plans.ts";
 import { createPublishQueue } from "./publish-jobs.ts";
 import { createPublishSetup } from "./publish-settings.ts";
 import { createReviewQueue } from "./review-jobs.ts";
@@ -31,6 +32,7 @@ const app = await buildApp({
   queueDrafts: draftQueue.add,
   reviews: reviewLimits(env),
   checkReviews: reviewQueue.checkNow,
+  plans: planLimits(env),
   publishing: createPublishSetup(env),
   checkPublishing: publishQueue.checkNow,
   telegram: {

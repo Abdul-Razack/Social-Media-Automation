@@ -9,6 +9,7 @@ import type { Schedule } from "./schedule.ts";
 
 const { items, posts, sources } = schema;
 type Post = typeof posts.$inferSelect;
+type SourceMix = schema.SourceMix;
 type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** A problem the user can fix. The message is shown to them. */
@@ -47,6 +48,28 @@ export const toPublicPost = (post: Post) => ({
   updatedAt: post.updatedAt,
 });
 
+const KINDS = ["github", "internet"] as const;
+type SourceKind = (typeof KINDS)[number];
+const isKind = (kind: SourceKind) => (kind === "github" ? eq(sources.type, "github") : ne(sources.type, "github"));
+
+/** Which kind each new post should be about, so the mix stays right from one batch to the next. */
+export function chooseKinds(amount: number, mix: SourceMix, free: Record<SourceKind, number>, recent: SourceKind[]) {
+  const left = { ...free };
+  const all = [...recent];
+  const chosen: SourceKind[] = [];
+  const round = mix.github + mix.internet;
+  while (chosen.length < amount) {
+    const last = round > 1 ? all.slice(-(round - 1)) : [];
+    const owed = (kind: SourceKind) => mix[kind] - last.filter((one) => one === kind).length;
+    const [next] = KINDS.filter((kind) => left[kind] > 0).sort((a, b) => owed(b) - owed(a) || mix[b] - mix[a]);
+    if (!next) break;
+    left[next]--;
+    all.push(next);
+    chosen.push(next);
+  }
+  return chosen;
+}
+
 export type Decision = "approved" | "skipped" | "reopen";
 export type PublicPost = ReturnType<typeof toPublicPost>;
 
@@ -79,25 +102,51 @@ export function createPostStore(options: {
     tx.execute(sql`select 1 from users where id = ${userId} for update`);
 
   /** The newest usable item from each source in turn, so one busy feed can't fill the list. */
-  async function pickItems(tx: Transaction, userId: string, amount: number, sourceId?: string) {
+  async function pickItems(tx: Transaction, userId: string, amount: number, only: { sourceId?: string; kind?: SourceKind } = {}) {
+    if (amount <= 0) return [];
     const ranked = tx
       .select({
         id: items.id,
         publishedAt: items.publishedAt,
         turn: sql<number>`row_number() over (partition by ${items.sourceId} order by ${items.publishedAt} desc nulls last, ${items.id})`.as("turn"),
+        // A source that hasn't had a turn for a while goes first, or a busy one would win every time.
+        lastTurn: sql<Date | null>`(select max(used.used_at) from items used where used.source_id = ${items.sourceId})`.as("last_turn"),
       })
       .from(items)
-      .where(and(usable(userId), sourceId ? eq(items.sourceId, sourceId) : undefined))
+      .innerJoin(sources, eq(sources.id, items.sourceId))
+      .where(and(usable(userId), only.sourceId ? eq(items.sourceId, only.sourceId) : undefined, only.kind ? isKind(only.kind) : undefined))
       .as("ranked");
     const picked = await tx
       .select({ id: ranked.id })
       .from(ranked)
-      .orderBy(asc(ranked.turn), sql`${ranked.publishedAt} desc nulls last`, asc(ranked.id))
+      .orderBy(asc(ranked.turn), sql`${ranked.lastTurn} asc nulls first`, sql`${ranked.publishedAt} desc nulls last`, asc(ranked.id))
       .limit(amount);
     for (const { id } of picked) {
       await tx.update(items).set({ usedAt: new Date() }).where(eq(items.id, id));
     }
     return picked.map(({ id }) => id);
+  }
+
+  /** Follows the user's mix of GitHub and internet. If one kind runs out, the other fills in. */
+  async function pickMixed(tx: Transaction, userId: string, amount: number, mix: SourceMix) {
+    const free = { github: 0, internet: 0 };
+    for (const kind of KINDS) {
+      const [row] = await tx.select({ total: count() }).from(items).innerJoin(sources, eq(sources.id, items.sourceId)).where(and(usable(userId), isKind(kind)));
+      free[kind] = mix[kind] > 0 ? row!.total : 0;
+    }
+    // Looking back one round is enough to continue the pattern where the last batch stopped.
+    const recent = await tx
+      .select({ type: sources.type })
+      .from(posts)
+      .innerJoin(items, eq(items.id, posts.itemId))
+      .innerJoin(sources, eq(sources.id, items.sourceId))
+      .where(and(eq(posts.userId, userId), ne(posts.status, "skipped")))
+      .orderBy(desc(posts.createdAt), asc(posts.id))
+      .limit(Math.max(1, mix.github + mix.internet - 1));
+    const chosen = chooseKinds(amount, mix, free, recent.map(({ type }) => (type === "github" ? "github" : "internet")).reverse());
+    const picked: string[] = [];
+    for (const kind of KINDS) picked.push(...(await pickItems(tx, userId, chosen.filter((one) => one === kind).length, { kind })));
+    return picked;
   }
 
   async function checkRoom(tx: Transaction, userId: string, extra: number) {
@@ -144,6 +193,29 @@ export function createPostStore(options: {
       };
     },
 
+    /** Every post that isn't decided yet. The ones waiting for approval come first, in the order they'd go out. */
+    async listOpen(userId: string) {
+      return db
+        .select()
+        .from(posts)
+        .where(and(eq(posts.userId, userId), inArray(posts.status, ["draft", "awaiting_approval"])))
+        .orderBy(desc(posts.status), asc(posts.createdAt), asc(posts.id));
+    },
+
+    /** Removes drafts we started but couldn't write, so other items get a turn. Their items can be picked again. */
+    async clearFailed(userId: string) {
+      return db.transaction(async (tx) => {
+        await lockUser(tx, userId);
+        const removed = await tx
+          .delete(posts)
+          .where(and(eq(posts.userId, userId), eq(posts.status, "draft"), eq(posts.writing, "failed"), eq(posts.autoPicked, true)))
+          .returning({ itemId: posts.itemId });
+        const ids = removed.flatMap(({ itemId }) => itemId ?? []);
+        if (ids.length > 0) await tx.update(items).set({ usedAt: null }).where(and(eq(items.userId, userId), inArray(items.id, ids)));
+        return removed.length;
+      });
+    },
+
     /** Posts waiting for approval, oldest first. */
     async listWaiting(userId: string) {
       return db
@@ -154,11 +226,13 @@ export function createPostStore(options: {
     },
 
     /** Picks items and saves empty posts. The worker writes them. */
-    async start(userId: string, input: { count: number; sourceId?: string; reviewId?: string }) {
+    async start(userId: string, input: { count: number; sourceId?: string; reviewId?: string; mix?: SourceMix }) {
       return db.transaction(async (tx) => {
         await lockUser(tx, userId);
         await checkRoom(tx, userId, input.count);
-        const picked = await pickItems(tx, userId, input.count, input.sourceId);
+        const picked = input.mix
+          ? await pickMixed(tx, userId, input.count, input.mix)
+          : await pickItems(tx, userId, input.count, { sourceId: input.sourceId });
         if (picked.length === 0) {
           throw new PostRequestError("There's nothing new to write about. Add a source, or wait for new items.");
         }
@@ -307,7 +381,7 @@ export function createPostStore(options: {
           .where(and(eq(items.id, post.itemId!), eq(items.userId, userId)))
           .returning({ sourceId: items.sourceId });
         // Another item from the same source first, as that may be what the user asked for.
-        const [next] = old ? await pickItems(tx, userId, 1, old.sourceId) : [];
+        const [next] = old ? await pickItems(tx, userId, 1, { sourceId: old.sourceId }) : [];
         if (!next) return null;
         const [row] = await tx
           .update(posts)

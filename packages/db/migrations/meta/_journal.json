@@ -50,6 +50,13 @@
       "when": 1797521988714,
       "tag": "0006_publishing",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797523662853,
+      "tag": "0007_planner",
+      "breakpoints": true
     }
   ]
 }

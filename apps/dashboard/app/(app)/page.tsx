@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { getAccounts, getConnections, getPosts, getPreferences, getReview, getSchedule, getSources, requireUser } from "@/lib/server";
+import { getAccounts, getConnections, getPlan, getPosts, getPreferences, getReview, getSchedule, getSources, requireUser } from "@/lib/server";
 
 export default async function OverviewPage() {
-  const [user, connections, { sources }, style, { posts, unusedItems }, review, waiting, social, schedule] = await Promise.all([
+  const [user, connections, { sources }, style, { posts, unusedItems }, review, waiting, social, schedule, { plan }] = await Promise.all([
     requireUser(),
     getConnections(),
     getSources(),
@@ -12,6 +12,7 @@ export default async function OverviewPage() {
     getPosts({ status: "awaiting_approval" }),
     getAccounts(),
     getSchedule(),
+    getPlan(),
   ]);
   const working = connections.filter((connection) => connection.status === "working").length;
   const keyStatus =
@@ -58,6 +59,12 @@ export default async function OverviewPage() {
             : "Needs an AI key and a source",
       href: "/drafts",
       action: posts.length > 0 ? "View drafts" : "Write drafts",
+    },
+    {
+      title: "Make a plan",
+      status: !plan ? "How often to post, and about what" : (plan.problem ?? "Running"),
+      href: "/plan",
+      action: plan ? "View plan" : "Start one",
     },
     {
       title: "Approve your week",

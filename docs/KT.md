@@ -145,13 +145,13 @@ Old work must be described as a retrospective, never as new.
 
 **Approval**
 
-Every post needs approval. Once a week the user gets the next week's drafts in one list and can approve them together. A post with no answer stays in the list and joins the next review. Once step 7 gives posts a time slot, an unanswered post moves to the next free one.
+Every post needs approval. Once a week the user gets the next week's drafts in one list and can approve them together. A post with no answer stays in the list and joins the next review. Only approved posts have a saved time, so an unanswered post moves to the next free one by itself.
 
 A full auto mode without approval may be added later, as a choice the user turns on, once drafts have proved reliable.
 
 **Schedule**
 
-The planner fills the calendar slots and keeps about 5 to 7 drafts ready ahead of time. A daily job refreshes sources and tops up the drafts. A separate job handles each post at its own time. This replaces the first KT's flow of making one post per day from start to finish.
+The planner fills the calendar slots and keeps 7 drafts ready ahead of time. The user picks days and times, and the number of posts a week follows from them. Each weekly review holds one post for every free time until the next review. A daily job refreshes sources and tops up the drafts. A separate job handles each post at its own time. This replaces the first KT's flow of making one post per day from start to finish.
 
 **Publishing modes**
 
@@ -165,7 +165,7 @@ LinkedIn posts are handed to Buffer at their planned time, not earlier. An earli
 
 A post goes to every account that's switched on at that moment. With several accounts on one platform, all start switched off, so nothing lands on a client's Page by surprise. If the server was off and a post is more than 6 hours late, it gets its next free time instead, so a pile of old posts never goes out at once.
 
-Failed posts retry, then alert the user. Before a retry, the system checks whether the first attempt went through, so nothing is posted twice.
+Failed posts retry, then alert the user by email and Telegram. A reminder goes out about 15 hours before a posting time that has nothing approved, at most once a day. Before a retry, the system checks whether the first attempt went through, so nothing is posted twice.
 
 ## 7. Data model
 
@@ -187,7 +187,8 @@ Every table except `users` carries a user ID.
 | `sign_ins` | Sign-ins on a platform that were started but not finished |
 | `posting_settings` | The days and times posts go out, and whether posting is paused |
 | `post_targets` | One post going to one account: time, status, encrypted progress, platform post ID, link, error |
-| `schedule_plans` | Start, end, post count, allowed days and times, source mix |
+| `plans` | Start, end, source mix, reminders on or off, and what is missing. The days and times are in `posting_settings` |
+| `notices` | Reminders and alerts, and how each one still has to be sent |
 | `usage` | Drafts and posts per user per month, ready for billing |
 
 **Post status:** draft, awaiting approval, approved, skipped.
@@ -300,7 +301,7 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 
 ## 11. Build plan
 
-**Progress:** steps 1 to 6 are built, except topic search, which needs a search provider to be chosen. Step 6 was tested against pretend platforms only. It is done when a real post appears on each of the owner's accounts, which needs the Buffer key and the Meta and Google apps. Telegram still needs a real bot token and a check on a phone. Step 4 still needs its 10 good drafts from real sources with a real AI key. Content checks are done by code, not by the AI.
+**Progress:** steps 1 to 7 are built, except topic search, which needs a search provider to be chosen. Step 7 was tested with a simulated 30-day plan. It is done when a real plan has run for a week. Step 6 was tested against pretend platforms only. It is done when a real post appears on each of the owner's accounts, which needs the Buffer key and the Meta and Google apps. Telegram still needs a real bot token and a check on a phone. Step 4 still needs its 10 good drafts from real sources with a real AI key. Content checks are done by code, not by the AI.
 
 Finish each step on real data before starting the next. The first KT's week estimates are removed because the scope has changed. Estimate again once step 1 is planned in detail.
 
@@ -391,7 +392,7 @@ Users' own keys and tokens are never environment variables.
 | Posts sound generic | Writing examples, banned phrases, hook choices, user edits |
 | A user's AI key fails or runs out | Fallback connection and a clear alert |
 | The master key leaks | Keep it out of Git, rotate it, and re-encrypt stored secrets |
-| Failures go unnoticed | Failure alerts and a daily health message |
+| Failures go unnoticed | Failure alerts are built. A daily health message for the owner is not built yet |
 
 ## 14. Open decisions
 

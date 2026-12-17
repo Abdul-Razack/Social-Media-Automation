@@ -3,7 +3,7 @@ import pg from "pg";
 import * as schema from "./schema.ts";
 
 export * as schema from "./schema.ts";
-export { and, asc, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+export { and, asc, count, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, like, lt, lte, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 export { runMigrations } from "./migrate.ts";
 
 export function createDb(connectionString: string) {

@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, lte, ne, schema, type Db } from "@social/db";
 import type { Env } from "./env.ts";
 import { nextWeekly } from "./next-time.ts";
+import type { PlanStore } from "./plans.ts";
 import { PostRequestError, type PostStore } from "./posts.ts";
 
 const { connections, posts, reviews, reviewSettings, users } = schema;
@@ -21,6 +22,15 @@ export const reviewLimits = (env: Env): ReviewLimits => ({
   waitMinutes: env.REVIEW_WAIT_MINUTES,
 });
 
+export async function hasAiKey(db: Db, userId: string) {
+  const [key] = await db
+    .select({ id: connections.id })
+    .from(connections)
+    .where(and(eq(connections.userId, userId), eq(connections.type, "ai")))
+    .limit(1);
+  return key !== undefined;
+}
+
 export interface ReviewSettings {
   enabled: boolean;
   weekday: number;
@@ -30,9 +40,12 @@ export interface ReviewSettings {
   timeZone: string;
 }
 
+export const NO_KEY = "Add an AI key, so new posts can be written.";
+export const TOO_FEW_ITEMS = "There weren't enough new items. Add more sources to get more posts.";
+
 /** Every function a user can reach needs their ID, so no query can run without an owner. */
-export function createReviewStore(options: { db: Db; posts: PostStore; limits: ReviewLimits }) {
-  const { db, limits } = options;
+export function createReviewStore(options: { db: Db; posts: PostStore; limits: ReviewLimits; plans: PlanStore }) {
+  const { db, limits, plans } = options;
 
   async function getSettings(userId: string) {
     const [user] = await db.select({ timeZone: users.timeZone }).from(users).where(eq(users.id, userId));
@@ -52,8 +65,10 @@ export function createReviewStore(options: { db: Db; posts: PostStore; limits: R
    * Gathers the posts for one review: ones still waiting from last time, then
    * finished drafts, then new drafts for the rest. The worker writes those.
    */
-  async function start(userId: string) {
-    const { posts: target } = await getSettings(userId);
+  async function start(userId: string, now = new Date()) {
+    const settings = await getSettings(userId);
+    const plan = await plans.get(userId);
+    const target = plan ? await plans.wanted(userId, plan, settings.nextAt, now) : settings.posts;
     const [review] = await db.insert(reviews).values({ userId }).onConflictDoNothing().returning();
     if (!review) throw new PostRequestError("Your posts are already being prepared.");
 
@@ -79,16 +94,11 @@ export function createReviewStore(options: { db: Db; posts: PostStore; limits: R
     let written: { id: string }[] = [];
     if (missing > 0) {
       let problem: string | null = null;
-      const [key] = await db
-        .select({ id: connections.id })
-        .from(connections)
-        .where(and(eq(connections.userId, userId), eq(connections.type, "ai")))
-        .limit(1);
-      if (!key) problem = "Add an AI key, so new posts can be written.";
+      if (!(await hasAiKey(db, userId))) problem = NO_KEY;
       else {
         try {
-          written = await options.posts.start(userId, { count: missing, reviewId: review.id });
-          if (written.length < missing) problem = "There weren't enough new items. Add more sources to get more posts.";
+          written = await options.posts.start(userId, { count: missing, reviewId: review.id, mix: plan?.mix });
+          if (written.length < missing) problem = TOO_FEW_ITEMS;
         } catch (error) {
           if (!(error instanceof PostRequestError)) throw error;
           problem = error.message;
@@ -103,8 +113,8 @@ export function createReviewStore(options: { db: Db; posts: PostStore; limits: R
     getSettings,
     start,
 
-    async saveSettings(userId: string, { timeZone, ...settings }: ReviewSettings) {
-      const nextAt = settings.enabled ? nextWeekly(new Date(), { ...settings, timeZone }) : null;
+    async saveSettings(userId: string, { timeZone, ...settings }: ReviewSettings, now = new Date()) {
+      const nextAt = settings.enabled ? nextWeekly(now, { ...settings, timeZone }) : null;
       await db.transaction(async (tx) => {
         await tx.update(users).set({ timeZone }).where(eq(users.id, userId));
         const values = { ...settings, nextAt };
@@ -147,7 +157,7 @@ export function createReviewStore(options: { db: Db; posts: PostStore; limits: R
           .returning({ userId: reviewSettings.userId });
         if (!claimed) continue;
         try {
-          toWrite.push(...(await start(settings.userId)).toWrite);
+          toWrite.push(...(await start(settings.userId, now)).toWrite);
         } catch (error) {
           // One user's problem must not stop the others. A review that's already running is fine.
           if (!(error instanceof PostRequestError)) console.error("Could not start a review:", (error as Error).message);

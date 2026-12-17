@@ -9,6 +9,7 @@ import { createMedia } from "@social/media";
 import { createVault } from "@social/vault";
 import { buildApp } from "../src/app.ts";
 import type { DraftSetup } from "../src/draft-settings.ts";
+import type { PlanLimits } from "../src/plans.ts";
 import type { PublishLimits } from "../src/publish-settings.ts";
 import type { ReviewLimits } from "../src/reviews.ts";
 import type { SourceLimits, SourceSetup } from "../src/source-settings.ts";
@@ -31,6 +32,8 @@ export const TEST_PUBLISHING: PublishLimits = {
   weekdays: [1, 2, 3, 4, 5], times: ["09:00"], maxTimes: 3, tries: 3, retryMinutes: 5, lateHours: 6, confirmMinutes: 30,
   signInMinutes: 15, dryRun: false,
 };
+
+export const TEST_PLANS: PlanLimits = { days: 30, maxDays: 60, maxWeekly: 6, draftsAhead: 4, fillHours: 24, remindHours: 15 };
 
 export async function startTestApp(
   options: { rateLimit?: boolean; aiClients?: AiClients; read?: SourceSetup["read"]; gateways?: Gateway[] } = {},
@@ -71,6 +74,7 @@ export async function startTestApp(
     drafts,
     reviews: TEST_REVIEWS,
     checkReviews: async () => void reviewChecks.push(Date.now()),
+    plans: TEST_PLANS,
     publishing,
     checkPublishing: async () => void publishChecks.push(Date.now()),
     telegram: { client: { getMe: async () => ({ id: 1, username: "test_bot" }) }, codeMinutes: 15 },

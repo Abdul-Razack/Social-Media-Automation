@@ -15,5 +15,6 @@ export async function cleanUpExpired(db: Db, now = new Date()) {
   // Buttons this old are no longer useful.
   const old = new Date(now.getTime() - 90 * 86_400_000);
   await db.delete(schema.telegramMessages).where(lt(schema.telegramMessages.createdAt, old));
+  await db.delete(schema.notices).where(lt(schema.notices.createdAt, old));
   return { sessions: sessions.length, verifications: verifications.length };
 }

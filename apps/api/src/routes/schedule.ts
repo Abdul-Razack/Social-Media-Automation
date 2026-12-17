@@ -10,6 +10,22 @@ import type { Schedule } from "../schedule.ts";
 const idParams = z.object({ id: z.uuid() });
 const timeBody = z.object({ at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Choose a date and time.") });
 
+/** The days and times a user posts. The plan form sends these too. */
+export const timesBody = (maxTimes: number) =>
+  z.object({
+    weekdays: z
+      .array(z.number().int().min(0).max(6))
+      .min(1, "Choose at least one day.")
+      .max(7)
+      .transform((days) => [...new Set(days)].sort()),
+    times: z
+      .array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time."))
+      .min(1, "Add at least one time.")
+      .max(maxTimes, `Use ${maxTimes} times a day at most.`)
+      .transform((times) => [...new Set(times)].sort()),
+    timeZone: z.string().refine(isTimeZone, "Choose a time zone from the list."),
+  });
+
 /** Registered behind the login check in app.ts. */
 export function scheduleRoutes(
   app: FastifyInstance,
@@ -20,19 +36,12 @@ export function scheduleRoutes(
     limits: PublishLimits;
     /** Lets the worker look now instead of at the next minute. */
     checkPublishing: () => Promise<void>;
+    /** Moves the weekly review after the user's time zone changed. */
+    moveReview: (userId: string) => Promise<void>;
   },
 ) {
   const { schedule, publisher, limits } = options;
-  const settingsBody = z.object({
-    weekdays: z.array(z.number().int().min(0).max(6)).min(1, "Choose at least one day.").max(7),
-    times: z
-      .array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time."))
-      .min(1, "Add at least one time.")
-      .max(limits.maxTimes, `Use ${limits.maxTimes} times a day at most.`)
-      .transform((times) => [...new Set(times)].sort()),
-    paused: z.boolean(),
-    timeZone: z.string().refine(isTimeZone, "Choose a time zone from the list."),
-  });
+  const settingsBody = timesBody(limits.maxTimes).extend({ paused: z.boolean() });
   const notFound = (reply: FastifyReply) => reply.status(404).send({ message: "That post no longer exists." });
   const readId = (request: FastifyRequest) => idParams.safeParse(request.params).data?.id;
   const wakeWorker = (request: FastifyRequest) =>
@@ -59,9 +68,11 @@ export function scheduleRoutes(
     };
   });
 
-  app.put("/api/schedule/settings", async (request) => ({
-    settings: await schedule.saveSettings(request.user.id, settingsBody.parse(request.body)),
-  }));
+  app.put("/api/schedule/settings", async (request) => {
+    const settings = await schedule.saveSettings(request.user.id, settingsBody.parse(request.body));
+    if (settings.timeZone !== request.user.timeZone) await options.moveReview(request.user.id);
+    return { settings };
+  });
 
   app.post("/api/posts/:id/publish-now", async (request, reply) => {
     const id = readId(request);

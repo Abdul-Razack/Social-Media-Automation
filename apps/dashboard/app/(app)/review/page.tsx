@@ -10,7 +10,7 @@ import { TelegramLink } from "./telegram-link";
 export const metadata: Metadata = { title: "Review" };
 
 export default async function ReviewPage() {
-  const [{ settings, latest, maxPosts, telegram }, { posts, hasMore }] = await Promise.all([
+  const [{ settings, latest, maxPosts, hasPlan, telegram }, { posts, hasMore }] = await Promise.all([
     getReview(),
     getPosts({ status: "awaiting_approval" }),
   ]);
@@ -47,7 +47,7 @@ export default async function ReviewPage() {
         </ul>
       )}
       {hasMore && <p className="text-sm text-muted">More posts appear here as you decide on these.</p>}
-      <ReviewSettingsForm settings={settings} maxPosts={maxPosts} timeZones={Intl.supportedValuesOf("timeZone")} />
+      <ReviewSettingsForm settings={settings} maxPosts={maxPosts} hasPlan={hasPlan} timeZones={Intl.supportedValuesOf("timeZone")} />
       <TelegramLink {...telegram} />
     </>
   );

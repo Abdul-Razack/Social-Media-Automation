@@ -2,7 +2,7 @@
 
 Turns a user's work and the topics they follow into social media posts. The full plan is in [docs/KT.md](docs/KT.md).
 
-**Status:** steps 1 to 6 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Every week it prepares posts for approval, in the dashboard or in Telegram. Approved posts then go out by themselves to LinkedIn (through Buffer), Facebook Pages, Instagram and YouTube. Topic search and the 30-day planner are not built yet.
+**Status:** steps 1 to 7 of the build plan, which is the whole basic workflow. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Every week it prepares posts for approval, in the dashboard or in Telegram. Approved posts then go out by themselves to LinkedIn (through Buffer), Facebook Pages, Instagram and YouTube. A plan keeps the calendar filled, and sends reminders and alerts. Topic search is not built yet.
 
 ## Run it
 
@@ -79,6 +79,18 @@ At the day and time a user picks, the worker gathers posts: ones still waiting, 
 - Approved posts are locked. Undo the approval to change one.
 
 **To turn on Telegram:** open @BotFather in Telegram, send `/newbot`, and follow the steps. Put the token in `.env` as `TELEGRAM_BOT_TOKEN`, then restart the app. One bot serves every user, and each user links their own chat from the Review page. It needs no public address. Run only one worker at a time, because Telegram gives each message to one reader.
+
+## The plan
+
+A plan has days, times, a length (or no end) and a mix of GitHub and internet posts. The days and times are the same ones the Schedule page uses.
+
+- **Drafts ahead:** `PLAN_DRAFTS_AHEAD` drafts are kept ready. They are topped up every `PLAN_FILL_HOURS`, or after 5 minutes if something was missing, such as a key.
+- **Weekly review:** a running plan switches it on, and decides how many posts it needs: one for each free time until the next review. The first review starts as soon as there are drafts.
+- **Mix:** if one kind of source runs out, the other fills in. 0 leaves a kind out completely.
+- **Calendar:** only approved posts have a saved time. Drafts and waiting posts are shown where they would go, so one that isn't approved in time moves on by itself.
+- **Reminders and alerts** are saved in the `notices` table first, then sent by email and to the linked Telegram chat. Each has a key, so it's only sent once. If one way fails, only that one is tried again.
+
+Users get a message when a posting time comes close and nothing is approved, when a post fails, when drafts can't be written, when a plan runs short, and when it ends.
 
 ## Publishing
 

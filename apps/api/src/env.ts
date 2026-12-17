@@ -91,6 +91,14 @@ const envFields = z.object({
   META_API_VERSION: withDefault("v27.0").pipe(z.string().regex(/^v\d+\.\d+$/)),
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
+
+  // The planner. Each one is explained in .env.example.
+  PLAN_DAYS: whole(30, 1, 3650),
+  PLAN_DAYS_MAX: whole(365, 1, 3650),
+  PLAN_DRAFTS_AHEAD: whole(7, 1, 100),
+  PLAN_FILL_HOURS: whole(24, 1, 168),
+  PLAN_REMIND_HOURS: whole(15, 1, 168),
+  NOTICE_TRIES: whole(5, 1, 50),
 });
 
 const between = (value: number, min: number, max: number) => value >= min && value <= max;
@@ -109,6 +117,7 @@ const envSchema = envFields
   .refine((env) => between(env.DRAFT_LENGTH, env.DRAFT_LENGTH_MIN, env.DRAFT_LENGTH_MAX), {
     path: ["DRAFT_LENGTH"],
   })
+  .refine((env) => env.PLAN_DAYS <= env.PLAN_DAYS_MAX, { path: ["PLAN_DAYS"] })
   .refine((env) => env.REVIEW_POSTS <= env.REVIEW_POSTS_MAX, { path: ["REVIEW_POSTS"] })
   .refine((env) => env.SOURCE_AGE_DAYS <= env.SOURCE_AGE_DAYS_MAX, { path: ["SOURCE_AGE_DAYS"] });
 

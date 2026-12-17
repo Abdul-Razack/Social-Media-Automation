@@ -13,6 +13,8 @@ import type { DraftSetup } from "./draft-settings.ts";
 import type { Mailer } from "./mailer.ts";
 import { createMediaLinks } from "./media-links.ts";
 import { createAccountStore } from "./platform-accounts.ts";
+import { createPlanner } from "./planner.ts";
+import { createPlanStore, type PlanLimits } from "./plans.ts";
 import { createPostStore } from "./posts.ts";
 import { createPreferenceStore } from "./preferences.ts";
 import type { PublishSetup } from "./publish-settings.ts";
@@ -21,6 +23,7 @@ import { accountRoutes, signInCallbackRoute } from "./routes/accounts.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { createReviewStore, type ReviewLimits } from "./reviews.ts";
+import { planRoutes } from "./routes/plan.ts";
 import { mediaRoute, postRoutes } from "./routes/posts.ts";
 import { reviewRoutes } from "./routes/review.ts";
 import { scheduleRoutes } from "./routes/schedule.ts";
@@ -55,6 +58,7 @@ export interface AppOptions {
   drafts: DraftSetup;
   reviews: ReviewLimits;
   checkReviews: () => Promise<void>;
+  plans: PlanLimits;
   publishing: PublishSetup;
   checkPublishing: () => Promise<void>;
   telegram: { client: Pick<Telegram, "getMe"> | null; codeMinutes: number };
@@ -145,6 +149,17 @@ export async function buildApp(options: AppOptions) {
       limits: options.sources.limits,
     });
     accountRoutes(secured, { store: accounts, plan: schedule.planNow });
+    const plans = createPlanStore({ db: options.db, schedule, limits: options.plans });
+    const reviews = createReviewStore({ db: options.db, posts, limits: options.reviews, plans });
+    planRoutes(secured, {
+      planner: createPlanner({ db: options.db, store: plans, posts, reviews, schedule, limits: options.plans }),
+      schedule,
+      reviews,
+      limits: options.plans,
+      maxTimes: options.publishing.limits.maxTimes,
+      queueDrafts: options.queueDrafts,
+      checkReviews: options.checkReviews,
+    });
     scheduleRoutes(secured, {
       schedule,
       publisher: createPublisher({
@@ -153,9 +168,11 @@ export async function buildApp(options: AppOptions) {
       accounts,
       limits: options.publishing.limits,
       checkPublishing: options.checkPublishing,
+      moveReview: async (userId) => void (await reviews.saveSettings(userId, await reviews.getSettings(userId))),
     });
     reviewRoutes(secured, {
-      reviews: createReviewStore({ db: options.db, posts, limits: options.reviews }),
+      reviews,
+      hasPlan: async (userId) => (await plans.get(userId)) !== null,
       posts,
       limits: options.reviews,
       links: createTelegramLinks(options.db, options.telegram.codeMinutes),

@@ -3,6 +3,7 @@ import { eq, schema, sql } from "@social/db";
 import { TelegramError, type Button, type Telegram, type Update } from "@social/telegram";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { nextWeekly } from "../src/next-time.ts";
+import { createPlanStore } from "../src/plans.ts";
 import { createPostStore, type PostStore } from "../src/posts.ts";
 import { createPreferenceStore } from "../src/preferences.ts";
 import { createAnnouncer, createReviewQueue, startReviewJobs } from "../src/review-jobs.ts";
@@ -10,7 +11,7 @@ import { createReviewStore, type ReviewStore } from "../src/reviews.ts";
 import { createSchedule } from "../src/schedule.ts";
 import { createTelegramBot, type TelegramBot } from "../src/telegram-bot.ts";
 import { createTelegramLinks, type TelegramLinks } from "../src/telegram-links.ts";
-import { startTestApp, TEST_PUBLISHING, TEST_REVIEWS, type TestApp } from "./helpers.ts";
+import { startTestApp, TEST_PLANS, TEST_PUBLISHING, TEST_REVIEWS, type TestApp } from "./helpers.ts";
 
 /** A pretend Telegram that keeps what was sent. */
 const chat = {
@@ -53,8 +54,9 @@ const toWrite: string[] = [];
 
 beforeAll(async () => {
   t = await startTestApp();
-  posts = createPostStore({ db: t.db, preferences: createPreferenceStore(t.db, t.drafts.preferenceLimits), setup: t.drafts, schedule: createSchedule({ db: t.db, limits: TEST_PUBLISHING }) });
-  reviews = createReviewStore({ db: t.db, posts, limits: TEST_REVIEWS });
+  const schedule = createSchedule({ db: t.db, limits: TEST_PUBLISHING });
+  posts = createPostStore({ db: t.db, preferences: createPreferenceStore(t.db, t.drafts.preferenceLimits), setup: t.drafts, schedule });
+  reviews = createReviewStore({ db: t.db, posts, limits: TEST_REVIEWS, plans: createPlanStore({ db: t.db, schedule, limits: TEST_PLANS }) });
   links = createTelegramLinks(t.db, 15);
   bot = createTelegramBot({
     db: t.db, telegram, links, posts, media: t.drafts.media, appUrl: "https://app.test", gapMs: 0,

@@ -111,6 +111,28 @@ export interface PostingSettings {
   timeZone: string;
 }
 
+export interface PlanPage {
+  plan: {
+    startedAt: string;
+    endsAt: string | null;
+    /** Null means until the user stops it. */
+    days: number | null;
+    mix: { github: number; internet: number };
+    remind: boolean;
+    problem: string | null;
+    sent: number;
+  } | null;
+  settings: PostingSettings;
+  review: { enabled: boolean; nextAt: string | null };
+  limits: { days: number; maxDays: number; maxWeekly: number; maxTimes: number };
+}
+
+export interface CalendarEntry {
+  at: string;
+  state: "posted" | "sending" | "problem" | "planned" | "waiting" | "draft" | "empty";
+  post: { id: string; title: string | null } | null;
+}
+
 /** One post going to one account. */
 export interface Target {
   id: string;
@@ -188,6 +210,8 @@ export async function getReview() {
   const data = await read<{
     settings: ReviewSettings;
     latest: { status: "preparing" | "ready"; problem: string | null } | null;
+    /** A running plan decides how many posts are prepared. */
+    hasPlan: boolean;
     maxPosts: number;
     telegram: { available: boolean; linkedTo: string | null };
   }>("/api/review");
@@ -209,6 +233,14 @@ export async function getSchedule() {
     past: { post: Post; targets: Target[] }[];
   }>("/api/schedule");
   return data ?? redirect("/login");
+}
+
+export async function getPlan() {
+  return (await read<PlanPage>("/api/plan")) ?? redirect("/login");
+}
+
+export async function getCalendar(month: string) {
+  return (await read<{ entries: CalendarEntry[] }>(`/api/plan/calendar?month=${month}`))?.entries ?? redirect("/login");
 }
 
 export async function getPosts({ page = 1, status }: { page?: number; status?: PostStatus } = {}) {

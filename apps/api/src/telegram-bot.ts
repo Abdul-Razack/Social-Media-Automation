@@ -251,6 +251,9 @@ export function createTelegramBot(options: {
   return {
     sendWaiting,
 
+    /** Does nothing if the user has no linked chat. */
+    tell: (userId: string, text: string) => withChat(userId, async (chatId) => void (await telegram.sendMessage(chatId, text))),
+
     /** Sends the new version of posts that were rewritten from Telegram. */
     async sendRewritten() {
       for (const post of await posts.takeRewritten()) {

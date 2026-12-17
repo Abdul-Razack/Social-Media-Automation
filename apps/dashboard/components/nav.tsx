@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 
 const links = [
   { href: "/", label: "Overview" },
+  { href: "/plan", label: "Plan" },
   { href: "/review", label: "Review" },
   { href: "/drafts", label: "Drafts" },
   { href: "/schedule", label: "Schedule" },

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, lte, notExists, schema, sql, type Db } from "@social/db";
+import { and, asc, desc, eq, exists, gte, inArray, isNotNull, isNull, lt, lte, notExists, schema, sql, type Db } from "@social/db";
 import { fromLocal, upcomingTimes } from "./next-time.ts";
 import { PostRequestError } from "./posts.ts";
 import type { PublishLimits } from "./publish-settings.ts";
@@ -48,6 +48,15 @@ export function createSchedule({ db, limits }: { db: Db; limits: PublishLimits }
   const activeAccounts = (tx: Pick<Db, "select">, userId: string) =>
     tx.select().from(accounts).where(and(eq(accounts.userId, userId), eq(accounts.active, true))).orderBy(asc(accounts.createdAt));
 
+  /** When approved posts are already going out. */
+  async function takenTimes(tx: Pick<Db, "select">, userId: string) {
+    const rows = await tx
+      .select({ at: posts.publishAt })
+      .from(posts)
+      .where(and(eq(posts.userId, userId), isWaiting(tx), isNotNull(posts.publishAt)));
+    return new Set(rows.map(({ at }) => at!.getTime()));
+  }
+
   /** Gives each approved post without a time the next free one. The caller may already hold the lock. */
   async function plan(tx: Transaction, userId: string, now = new Date()) {
     await lock(tx, userId);
@@ -58,14 +67,7 @@ export function createSchedule({ db, limits }: { db: Db; limits: PublishLimits }
       .where(and(eq(posts.userId, userId), isWaiting(tx), isNull(posts.publishAt)))
       .orderBy(asc(posts.approvedAt), asc(posts.createdAt), asc(posts.id));
     if (waiting.length === 0) return;
-    const taken = new Set(
-      (
-        await tx
-          .select({ at: posts.publishAt })
-          .from(posts)
-          .where(and(eq(posts.userId, userId), isWaiting(tx), isNotNull(posts.publishAt)))
-      ).map(({ at }) => at!.getTime()),
-    );
+    const taken = await takenTimes(tx, userId);
     const times = upcomingTimes(now, await getSettings(userId, tx));
     for (const { id } of waiting) {
       let at = times.next().value as Date;
@@ -90,9 +92,20 @@ export function createSchedule({ db, limits }: { db: Db; limits: PublishLimits }
     lock,
     plan,
     replan,
+    /** The user's times from now on that no approved post has taken. */
+    async freeTimes(userId: string, { now = new Date(), until, max = 1000 }: { now?: Date; until: Date | null; max?: number }) {
+      const taken = await takenTimes(db, userId);
+      const free: Date[] = [];
+      for (const at of upcomingTimes(now, await getSettings(userId))) {
+        if (free.length >= max || (until && at >= until)) break;
+        if (!taken.has(at.getTime())) free.push(at);
+      }
+      return free;
+    },
+
     planNow: (userId: string, now = new Date()) => db.transaction((tx) => plan(tx, userId, now)),
 
-    async saveSettings(userId: string, { timeZone, ...values }: PostingSettings) {
+    async saveSettings(userId: string, { timeZone, ...values }: PostingSettings, now = new Date()) {
       await db.transaction(async (tx) => {
         await tx.update(users).set({ timeZone }).where(eq(users.id, userId));
         await tx
@@ -100,7 +113,7 @@ export function createSchedule({ db, limits }: { db: Db; limits: PublishLimits }
           .values({ userId, ...values })
           .onConflictDoUpdate({ target: postingSettings.userId, set: { ...values, updatedAt: new Date() } });
       });
-      await replan(userId);
+      await replan(userId, now);
       return getSettings(userId);
     },
 
@@ -175,6 +188,22 @@ export function createSchedule({ db, limits }: { db: Db; limits: PublishLimits }
             .orderBy(asc(postTargets.createdAt), asc(postTargets.platform))
         : [];
       return { upcoming, past: past.map((post) => ({ post, targets: targets.filter(({ postId }) => postId === post.id) })) };
+    },
+
+    /** Approved posts in a period, with what happened to the ones that went out. */
+    async between(userId: string, from: Date, to: Date) {
+      const found = await db
+        .select()
+        .from(posts)
+        .where(and(eq(posts.userId, userId), eq(posts.status, "approved"), gte(posts.publishAt, from), lt(posts.publishAt, to)))
+        .orderBy(asc(posts.publishAt));
+      const targets = found.length
+        ? await db
+            .select({ postId: postTargets.postId, status: postTargets.status })
+            .from(postTargets)
+            .where(and(eq(postTargets.userId, userId), inArray(postTargets.postId, found.map(({ id }) => id))))
+        : [];
+      return found.map((post) => ({ post, statuses: targets.filter(({ postId }) => postId === post.id).map(({ status }) => status) }));
     },
 
     // --- For the worker. These cover every user. ---

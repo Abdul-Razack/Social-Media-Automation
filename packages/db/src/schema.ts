@@ -400,6 +400,57 @@ export const postingSettings = pgTable("posting_settings", {
   updatedAt: updatedAt(),
 });
 
+/** How many posts of each kind, compared with the other. 0 leaves a kind out. */
+export interface SourceMix {
+  github: number;
+  internet: number;
+}
+
+/** A user's running plan. The days and times are in posting_settings. Removed when it ends. */
+export const plans = pgTable(
+  "plans",
+  {
+    userId: ownerId().primaryKey(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    /** Empty means it keeps going until the user stops it. */
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    mix: jsonb("mix").$type<SourceMix>().notNull(),
+    remind: boolean("remind").notNull(),
+    /** The weekly review was off before, so it goes off again with the plan. */
+    startedReviews: boolean("started_reviews").notNull(),
+    /** When to write more drafts next. */
+    nextFillAt: timestamp("next_fill_at", { withTimezone: true }).notNull(),
+    /** Why it can't write enough drafts, in our own words. */
+    problem: text("problem"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("plans_next_fill_at_idx").on(t.nextFillAt), index("plans_ends_at_idx").on(t.endsAt)],
+);
+
+/** A reminder or alert. Kept after sending, so the same one is never sent twice. */
+export const notices = pgTable(
+  "notices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    /** What it's about, such as one empty time in a plan. */
+    key: text("key").notNull(),
+    title: text("title").notNull(),
+    text: text("text").notNull(),
+    /** The dashboard page that helps. */
+    path: text("path").notNull(),
+    /** The ways it still has to be sent. Empty when it's done. */
+    waiting: jsonb("waiting").$type<("email" | "telegram")[]>().notNull().default(["email", "telegram"]),
+    failures: integer("failures").notNull().default(0),
+    nextTryAt: timestamp("next_try_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("notices_user_id_key_key").on(t.userId, t.key),
+    index("notices_next_try_at_idx").on(t.nextTryAt).where(sql`${t.waiting} <> '[]'::jsonb`),
+  ],
+);
+
 export const targetStatus = pgEnum("target_status", ["scheduled", "publishing", "published", "failed"]);
 
 /** One post going to one account. Created when its time comes, so one can fail while another works. */
@@ -427,11 +478,14 @@ export const postTargets = pgTable(
     externalId: text("external_id"),
     url: text("url"),
     error: text("error"),
+    /** When the user was told that it failed. */
+    alertedAt: timestamp("alerted_at", { withTimezone: true }),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    index("post_targets_to_alert_idx").on(t.userId).where(sql`${t.status} = 'failed' and ${t.alertedAt} is null`),
     unique("post_targets_post_id_platform_account_key").on(t.postId, t.platform, t.accountExternalId),
     index("post_targets_user_id_due_at_idx").on(t.userId, t.dueAt),
     index("post_targets_next_try_at_idx").on(t.nextTryAt).where(sql`${t.status} in ('scheduled', 'publishing')`),

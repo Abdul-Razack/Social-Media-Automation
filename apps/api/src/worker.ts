@@ -11,7 +11,11 @@ import { createMailer } from "./mailer.ts";
 import { startMaintenance } from "./maintenance.ts";
 import { createMediaLinks } from "./media-links.ts";
 import { allowSlowConnections } from "./network.ts";
+import { createNoticeSender } from "./notices.ts";
 import { createAccountStore } from "./platform-accounts.ts";
+import { startPlanJobs } from "./plan-jobs.ts";
+import { createPlanner } from "./planner.ts";
+import { createPlanStore, planLimits } from "./plans.ts";
 import { createPostStore } from "./posts.ts";
 import { createPreferenceStore } from "./preferences.ts";
 import { createPublishQueue, startPublishJobs } from "./publish-jobs.ts";
@@ -39,7 +43,9 @@ const schedule = createSchedule({ db, limits: publishing.limits });
 const posts = createPostStore({ db, preferences, setup: drafts, schedule });
 const vault = createVault({ masterKey: env.MASTER_KEY, previousKey: env.MASTER_KEY_PREVIOUS });
 
-const reviews = createReviewStore({ db, posts, limits: reviewLimits(env) });
+const plans = createPlanStore({ db, schedule, limits: planLimits(env) });
+const reviews = createReviewStore({ db, posts, limits: reviewLimits(env), plans });
+const mailer = createMailer({ smtpUrl: env.SMTP_URL, from: env.MAIL_FROM });
 const reviewQueue = createReviewQueue(env.REDIS_URL);
 const draftQueue = createDraftQueue(env.REDIS_URL);
 const publishQueue = createPublishQueue(env.REDIS_URL);
@@ -101,7 +107,7 @@ const jobs: { stop: () => Promise<void> }[] = await Promise.all([
     reviews,
     announcer: createAnnouncer({
       reviews,
-      mailer: createMailer({ smtpUrl: env.SMTP_URL, from: env.MAIL_FROM }),
+      mailer,
       bot,
       appUrl: env.APP_URL,
     }),
@@ -120,6 +126,12 @@ const jobs: { stop: () => Promise<void> }[] = await Promise.all([
     redisUrl: env.REDIS_URL,
     concurrency: env.PUBLISH_CONCURRENCY,
     queue: publishQueue,
+  }),
+  startPlanJobs({
+    planner: createPlanner({ db, store: plans, posts, reviews, schedule, limits: planLimits(env) }),
+    notices: createNoticeSender({ db, mailer, bot, appUrl: env.APP_URL, tries: env.NOTICE_TRIES }),
+    queueDrafts: draftQueue.add,
+    redisUrl: env.REDIS_URL,
   }),
 ]);
 if (telegram && bot) jobs.push(startTelegramPolling({ telegram, bot }));
