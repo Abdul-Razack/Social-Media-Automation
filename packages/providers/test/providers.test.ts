@@ -11,7 +11,7 @@ function fakeReply(status: number, body: unknown) {
 }
 afterEach(() => vi.unstubAllGlobals());
 
-const run = (id: "gemini" | "groq") => clients[id]!({ apiKey: KEY, system: "Be brief.", prompt: "Hi" });
+const run = (id: "gemini" | "groq") => clients[id]!.generate({ apiKey: KEY, model: "some/model", system: "Be brief.", prompt: "Hi" });
 const kindOf = (id: "gemini" | "groq") =>
   run(id).then(
     () => "success",
@@ -77,6 +77,45 @@ describe("groq", () => {
   ])("reports %s for HTTP %i", async (kind, status, body) => {
     fakeReply(status, body);
     expect(await kindOf("groq")).toBe(kind);
+  });
+});
+
+describe("any model", () => {
+  const replies = (...list: [number, unknown][]) => {
+    const fake = vi.fn(async (_url: string, _init: RequestInit) => {
+      const [status, body] = list.shift()!;
+      return new Response(JSON.stringify(body), { status });
+    });
+    vi.stubGlobal("fetch", fake);
+    return fake;
+  };
+  const bodyOf = (call: [string, RequestInit]) => JSON.parse(call[1].body as string);
+
+  it("tries again without extra settings when a model refuses them", async () => {
+    const groq = replies([400, {}], [200, { choices: [{ message: { content: "<think>hm</think>\nHi" }, finish_reason: "stop" }] }]);
+    expect((await run("groq")).text).toBe("Hi");
+    expect(bodyOf(groq.mock.calls[0]!)).toHaveProperty("reasoning_effort");
+    expect(bodyOf(groq.mock.calls[1]!)).not.toHaveProperty("reasoning_effort");
+
+    const gemini = replies([400, {}], [200, { candidates: [{ content: { parts: [{ text: "Hi" }] }, finishReason: "STOP" }] }]);
+    expect((await run("gemini")).text).toBe("Hi");
+    expect(bodyOf(gemini.mock.calls[1]!).generationConfig).not.toHaveProperty("thinkingConfig");
+    expect(gemini.mock.calls[0]![0]).toContain("/models/some%2Fmodel:generateContent");
+  });
+
+  it("lists Gemini models that write text, from every page", async () => {
+    const fake = replies(
+      [200, { models: [{ name: "models/a", displayName: "Model A", supportedGenerationMethods: ["generateContent"] }, { name: "models/embed", supportedGenerationMethods: ["embedContent"] }], nextPageToken: "next" }],
+      [200, { models: [{ name: "models/b", supportedGenerationMethods: ["generateContent"] }] }],
+    );
+    expect(await clients.gemini!.listModels({ apiKey: KEY })).toEqual([{ id: "a", name: "Model A" }, { id: "b", name: "b" }]);
+    expect(fake.mock.calls[1]![0]).toContain("pageToken=next");
+    expect(fake.mock.calls[0]![0]).not.toContain(KEY);
+  });
+
+  it("lists Groq models that are switched on", async () => {
+    replies([200, { data: [{ id: "x/one", active: true }, { id: "old", active: false }] }]);
+    expect(await clients.groq!.listModels({ apiKey: KEY })).toEqual([{ id: "x/one", name: "x/one" }]);
   });
 });
 

@@ -90,6 +90,7 @@ n8n and Remotion are removed from the plan. They add work without helping the fi
 | Telegram | Opens the bot and presses Start | The product's bot, with a chat link per user |
 
 - A user can save several connections of each type, each with a label, status and last test result.
+- Each AI connection uses the model the user picks from the provider's own live list.
 - AI connections are used in the order the user chooses. If one fails, the next one takes over.
 - **Gemini's free plan lets Google use what is sent to improve its products** ([pricing page](https://ai.google.dev/gemini-api/docs/pricing), checked Dec 17, 2026). The app shows this when a user adds a Gemini key. Private repo content should not be sent through a free Gemini key.
 - **Buffer personal keys are only for the key owner's own use.** Buffer's docs say apps used by other people should use OAuth.

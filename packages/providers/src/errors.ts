@@ -3,7 +3,7 @@ export const AI_ERROR_MESSAGES = {
   no_access: "This key isn't allowed to use the model. Check your account with the provider.",
   quota: "This key has used up its limit or credit for now.",
   rate_limited: "Too many requests to this provider right now. Wait a minute, then try again.",
-  model_unavailable: "The provider no longer offers the model we use. We need to update it.",
+  model_unavailable: "The provider no longer offers this model. Choose another one.",
   blocked: "The provider refused to write this because of its content rules.",
   incomplete: "The provider stopped before finishing the text.",
   unavailable: "The provider isn't answering right now. Try again in a few minutes.",

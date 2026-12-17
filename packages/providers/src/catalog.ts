@@ -1,7 +1,7 @@
 /**
  * The AI providers users can add. Safe to import in the browser: no keys, no
- * server code. Providers retire models often, so check these when one fails
- * with "model_unavailable". Last checked: Dec 17, 2026.
+ * server code. `model` is only the starting choice: users can pick any model
+ * their key offers. Last checked: Dec 17, 2026.
  */
 export const AI_PROVIDERS = [
   {

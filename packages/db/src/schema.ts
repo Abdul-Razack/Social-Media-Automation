@@ -117,6 +117,8 @@ export const connections = pgTable(
     type: connectionType("type").notNull(),
     provider: text("provider").notNull(),
     label: text("label").notNull(),
+    /** The AI model the user chose. Empty means the provider's starting model. */
+    model: text("model"),
     encryptedSecret: text("encrypted_secret").notNull(),
     /** Last 4 characters, the only part ever shown again. */
     secretHint: text("secret_hint").notNull(),

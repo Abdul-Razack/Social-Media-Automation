@@ -1,5 +1,5 @@
 import { schema } from "@social/db";
-import { AiError, type AiErrorKind, type Generate } from "@social/providers";
+import { AiError, type AiErrorKind, type AiClient } from "@social/providers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createConnectionStore } from "../src/connections.ts";
 import { createWriter } from "../src/writer.ts";
@@ -13,11 +13,20 @@ function fakeProvider(name: string) {
   const fake = {
     fails: null as AiErrorKind | null,
     keys: [] as string[],
-    generate: (async ({ apiKey }) => {
-      fake.keys.push(apiKey);
-      if (fake.fails) throw new AiError(fake.fails);
-      return { text: `Written by ${name}`, inputTokens: 1, outputTokens: 1 };
-    }) satisfies Generate,
+    models: [] as string[],
+    client: {
+      async generate({ apiKey, model }) {
+        fake.keys.push(apiKey);
+        fake.models.push(model);
+        if (fake.fails) throw new AiError(fake.fails);
+        return { text: `Written by ${name}`, inputTokens: 1, outputTokens: 1 };
+      },
+      async listModels({ apiKey }) {
+        fake.keys.push(apiKey);
+        if (fake.fails) throw new AiError(fake.fails);
+        return ["model-b", "model-a"].map((id) => ({ id, name: id }));
+      },
+    } satisfies AiClient,
   };
   return fake;
 }
@@ -30,7 +39,7 @@ let cookie: string;
 beforeEach(async () => {
   gemini = fakeProvider("Gemini");
   groq = fakeProvider("Groq");
-  t = await startTestApp({ aiClients: { gemini: gemini.generate, groq: groq.generate } });
+  t = await startTestApp({ aiClients: { gemini: gemini.client, groq: groq.client } });
   cookie = (await t.signUp("Asha")).cookie;
 });
 afterEach(() => t.stop());
@@ -101,6 +110,47 @@ describe("testing a key", () => {
   });
 });
 
+describe("choosing a model", () => {
+  const models = (id: string, as = cookie) => t.call("GET", `/api/connections/${id}/models`, { cookie: as });
+  const choose = (id: string, model: unknown, as = cookie) =>
+    t.call("PATCH", `/api/connections/${id}`, { cookie: as, body: { model } });
+
+  it("lists what the key offers, saves the choice and writes with it", async () => {
+    const id = await add("gemini", "My Gemini", GEMINI_KEY);
+    await test(id);
+    const listed = (await models(id)).json();
+    expect(listed.models.map((m: { id: string }) => m.id)).toEqual(["model-a", "model-b"]);
+    // Starts with the provider's suggested model.
+    expect(gemini.models).toEqual([listed.current]);
+
+    const chosen = await choose(id, "model-b");
+    expect(chosen.json().connection).toMatchObject({ model: "model-b", status: "untested" });
+    expect((await tryIt()).json().model).toBe("model-b");
+    expect(gemini.models.at(-1)).toBe("model-b");
+  });
+
+  it("refuses a model the provider doesn't list", async () => {
+    const id = await add("gemini", "My Gemini", GEMINI_KEY);
+    for (const model of ["../../other", "made-up", "", 5]) expect((await choose(id, model)).status).toBe(400);
+  });
+
+  it("explains it when the list can't be read", async () => {
+    const id = await add("gemini", "My Gemini", GEMINI_KEY);
+    gemini.fails = "invalid_key";
+    const response = await models(id);
+    expect(response.status).toBe(502);
+    expect(response.json().message).toMatch(/doesn't accept this key/);
+  });
+
+  it("doesn't let one user see or change another user's model", async () => {
+    const id = await add("gemini", "My Gemini", GEMINI_KEY);
+    const bilal = (await t.signUp("Bilal")).cookie;
+    expect((await models(id, bilal)).status).toBe(404);
+    expect((await choose(id, "model-a", bilal)).status).toBe(404);
+    expect(gemini.keys).toEqual([]);
+  });
+});
+
 describe("writing with a backup", () => {
   it("uses the first key when it works", async () => {
     await addBoth();
@@ -166,11 +216,14 @@ describe("writing with a backup", () => {
     const writer = createWriter({
       store: createConnectionStore(t.db, t.vault),
       clients: {
-        gemini: async () => {
-          if (++calls === 1) throw new AiError("unavailable");
-          return { text: "Second try", inputTokens: 1, outputTokens: 1 };
+        gemini: {
+          ...gemini.client,
+          generate: async () => {
+            if (++calls === 1) throw new AiError("unavailable");
+            return { text: "Second try", inputTokens: 1, outputTokens: 1 };
+          },
         },
-        groq: groq.generate,
+        groq: groq.client,
       },
     });
     const result = await writer.write(userId, { prompt: "Hi" }, { retryDelayMs: 1 });
@@ -183,11 +236,14 @@ describe("writing with a backup", () => {
     const writer = createWriter({
       store: createConnectionStore(t.db, t.vault),
       clients: {
-        gemini: ({ signal }) =>
-          new Promise((_, reject) => {
-            signal?.addEventListener("abort", () => reject(new AiError("unavailable")));
-          }),
-        groq: groq.generate,
+        gemini: {
+          ...gemini.client,
+          generate: ({ signal }) =>
+            new Promise((_, reject) => {
+              signal?.addEventListener("abort", () => reject(new AiError("unavailable")));
+            }),
+        },
+        groq: groq.client,
       },
     });
     const result = await writer.write(userId, { prompt: "Hi" }, { attemptTimeoutMs: 30, retries: 0 });
@@ -196,7 +252,7 @@ describe("writing with a backup", () => {
 });
 
 it("limits how often one user can call providers, without blocking others", async () => {
-  const limited = await startTestApp({ rateLimit: true, aiClients: { gemini: gemini.generate } });
+  const limited = await startTestApp({ rateLimit: true, aiClients: { gemini: gemini.client } });
   try {
     const statuses = async (name: string, count: number) => {
       const { cookie } = await limited.signUp(name);

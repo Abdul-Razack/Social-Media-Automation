@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { AiError, findProvider, type AiClients, type AiErrorKind } from "@social/providers";
+import { AiError, type AiClients, type AiErrorKind } from "@social/providers";
 import type { ConnectionStore, PublicConnection } from "./connections.ts";
 
 export interface WriteRequest {
@@ -54,15 +54,16 @@ export function createWriter(options: {
     request: WriteRequest,
     { attemptTimeoutMs = 60_000, signal }: WriteOptions,
   ) {
-    const generate = clients[connection.provider];
-    if (!generate) throw new AiError("model_unavailable");
+    const client = clients[connection.provider];
+    if (!client || !connection.model) throw new AiError("model_unavailable");
     const apiKey = await store.revealSecret(userId, connection.id);
     // Deleted in the moment between listing and using it.
     if (!apiKey) throw new AiError("invalid_key");
     const timeout = AbortSignal.timeout(attemptTimeoutMs);
-    return generate({
+    return client.generate({
       ...request,
       apiKey,
+      model: connection.model,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   }
@@ -83,7 +84,7 @@ export function createWriter(options: {
               ...result,
               connectionId: connection.id,
               label: connection.label,
-              model: findProvider(connection.provider)?.modelName ?? connection.provider,
+              model: connection.model,
               skipped,
             };
           } catch (error) {
@@ -106,6 +107,16 @@ export function createWriter(options: {
         if (signal?.aborted) break;
       }
       throw new AllConnectionsFailedError(skipped);
+    },
+
+    /** Asks the provider which models this key offers. Throws AiError if it can't say. */
+    async listModels(userId: string, connectionId: string) {
+      const connection = (await store.list(userId)).find((c) => c.id === connectionId);
+      const client = connection && clients[connection.provider];
+      const apiKey = client && (await store.revealSecret(userId, connectionId));
+      if (!client || !apiKey) return null;
+      const models = await client.listModels({ apiKey, signal: AbortSignal.timeout(20_000) });
+      return { current: connection.model, models: models.sort((a, b) => a.name.localeCompare(b.name)) };
     },
 
     /** Sends one tiny request to check a key. Returns null if the connection isn't the user's. */

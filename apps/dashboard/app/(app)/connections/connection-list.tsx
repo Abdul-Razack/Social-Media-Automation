@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { Button, Notice } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { Connection } from "@/lib/server";
+import { ModelPicker } from "./model-picker";
 
 const statuses = {
   untested: { text: "Not tested", style: "text-muted" },
@@ -25,6 +26,8 @@ const readable = (error: unknown) =>
 export function ConnectionList({ connections }: { connections: Connection[] }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
+  const modelDialog = useRef<HTMLDialogElement>(null);
+  const [choosing, setChoosing] = useState<Connection | null>(null);
   const [target, setTarget] = useState<Connection | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +77,8 @@ export function ConnectionList({ connections }: { connections: Connection[] }) {
               </div>
               <div className="flex flex-wrap items-center gap-x-4">
                 <span className="text-sm text-muted">
-                  {provider ? `${provider.name} · ${provider.modelName}` : connection.provider}
+                  {provider?.name ?? connection.provider}
+                  {connection.model && ` · ${connection.model}`}
                 </span>
                 <span className="font-mono text-sm">
                   <span className="sr-only">Key ending in </span>
@@ -105,6 +109,18 @@ export function ConnectionList({ connections }: { connections: Connection[] }) {
                   <button
                     type="button"
                     disabled={busy !== null}
+                    onClick={() => {
+                      setChoosing(connection);
+                      modelDialog.current?.showModal();
+                    }}
+                    aria-label={`Change the model for ${label}`}
+                    className={linkStyles}
+                  >
+                    Model
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
                     onClick={() => askToDelete(connection)}
                     aria-label={`Delete ${label}`}
                     className={`${linkStyles} text-danger`}
@@ -118,6 +134,15 @@ export function ConnectionList({ connections }: { connections: Connection[] }) {
           );
         })}
       </ol>
+
+      <dialog
+        ref={modelDialog}
+        aria-labelledby="model-heading"
+        onClose={() => setChoosing(null)}
+        className="m-auto w-[min(28rem,calc(100%-2rem))] rounded-lg border border-line bg-surface p-5 text-ink backdrop:bg-black/50"
+      >
+        {choosing && <ModelPicker connection={choosing} onClose={() => modelDialog.current?.close()} />}
+      </dialog>
 
       <dialog
         ref={dialog}

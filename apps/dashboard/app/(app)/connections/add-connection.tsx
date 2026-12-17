@@ -70,7 +70,7 @@ export function AddConnection() {
             ))}
           </select>
           <p id="provider-hint" className="text-xs text-muted">
-            Uses {provider.modelName}.{" "}
+            Starts with {provider.modelName}. You can change the model after adding the key.{" "}
             <a href={provider.keyUrl} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-4">
               Get a key from {provider.keySite}
             </a>

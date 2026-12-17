@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, schema, sql, type Db } from "@social/db";
-import { AI_ERROR_MESSAGES, keyWasAccepted, type AiErrorKind } from "@social/providers";
+import { AI_ERROR_MESSAGES, findProvider, keyWasAccepted, type AiErrorKind } from "@social/providers";
 import type { Vault } from "@social/vault";
 
 const { aiRoutes, connections } = schema;
@@ -12,6 +12,7 @@ const publicColumns = {
   type: connections.type,
   provider: connections.provider,
   label: connections.label,
+  model: connections.model,
   secretHint: connections.secretHint,
   status: connections.status,
   lastError: connections.lastError,
@@ -21,8 +22,12 @@ const publicColumns = {
 
 const secretContext = (userId: string, connectionId: string) => `${userId}:${connectionId}`;
 
-const withMessage = <T extends { lastError: string | null }>({ lastError, ...row }: T) => ({
+const withMessage = <T extends { lastError: string | null; model: string | null; provider: string }>({
+  lastError,
+  ...row
+}: T) => ({
   ...row,
+  model: row.model ?? findProvider(row.provider)?.model ?? null,
   problem: lastError ? (AI_ERROR_MESSAGES[lastError as AiErrorKind] ?? null) : null,
 });
 
@@ -119,6 +124,16 @@ export function createConnectionStore(db: Db, vault: Vault) {
         }
         return true;
       });
+    },
+
+    /** The old test result was about another model, so it's cleared. */
+    async setModel(userId: string, id: string, model: string) {
+      const [row] = await db
+        .update(connections)
+        .set({ model, status: "untested", lastError: null, lastTestedAt: null })
+        .where(owned(userId, id))
+        .returning(publicColumns);
+      return row ? withMessage(row) : null;
     },
 
     async recordResult(userId: string, id: string, error: AiErrorKind | null) {

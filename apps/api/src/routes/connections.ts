@@ -1,4 +1,4 @@
-import { AI_PROVIDER_IDS } from "@social/providers";
+import { AI_PROVIDER_IDS, AiError } from "@social/providers";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { ConnectionStore } from "../connections.ts";
@@ -18,6 +18,8 @@ const createBody = z.object({
 const tryBody = z.object({
   topic: z.string().trim().min(3, "Type a topic first.").max(200, "Use 200 characters or fewer."),
 });
+
+const modelBody = z.object({ model: z.string().min(1, "Choose a model.").max(200) });
 
 const idParams = z.object({ id: z.uuid() });
 
@@ -57,6 +59,30 @@ export function connectionRoutes(
     const id = readId(request);
     if (!id || !(await store.remove(request.user.id, id))) return notFound(reply);
     return reply.status(204).send();
+  });
+
+  async function findModels(request: FastifyRequest, reply: FastifyReply) {
+    const id = readId(request);
+    try {
+      return (id && (await writer.listModels(request.user.id, id))) || notFound(reply);
+    } catch (error) {
+      if (error instanceof AiError) return reply.status(502).send({ message: error.message });
+      throw error;
+    }
+  }
+
+  app.get("/api/connections/:id/models", perUserLimit, findModels);
+
+  app.patch("/api/connections/:id", perUserLimit, async (request, reply) => {
+    const { model } = modelBody.parse(request.body);
+    const found = await findModels(request, reply);
+    if (!("models" in found)) return found;
+    // Only what the provider lists for this key, so nothing made up is ever sent to it.
+    if (!found.models.some(({ id }) => id === model)) {
+      return reply.status(400).send({ message: "Choose a model from the list." });
+    }
+    const connection = await store.setModel(request.user.id, readId(request)!, model);
+    return connection ? { connection } : notFound(reply);
   });
 
   app.post("/api/connections/:id/test", perUserLimit, async (request, reply) => {

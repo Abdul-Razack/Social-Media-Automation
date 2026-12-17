@@ -16,6 +16,7 @@ export interface Connection {
   id: string;
   provider: string;
   label: string;
+  model: string | null;
   secretHint: string;
   status: "untested" | "working" | "failed";
   /** Why the last call failed, in plain words. */

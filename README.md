@@ -43,7 +43,7 @@ To change a table, edit `packages/db/src/schema.ts`, run `pnpm db:generate`, the
 
 ## AI providers
 
-Models are set in `packages/providers/src/catalog.ts`. Providers retire models often. If users see "The provider no longer offers the model we use", update the model there.
+Users pick a model for each key from the list their provider gives. The starting model for new keys is in `packages/providers/src/catalog.ts`. Providers retire models often, so update it there when new keys fail with "The provider no longer offers this model".
 
 To add a provider, write one file like `groq.ts`, then add it to `catalog.ts` and `index.ts`.
 
