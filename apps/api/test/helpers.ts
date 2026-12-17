@@ -8,6 +8,7 @@ import { createMedia } from "@social/media";
 import { createVault } from "@social/vault";
 import { buildApp } from "../src/app.ts";
 import type { DraftSetup } from "../src/draft-settings.ts";
+import type { ReviewLimits } from "../src/reviews.ts";
 import type { SourceLimits, SourceSetup } from "../src/source-settings.ts";
 
 export const APP_URL = "http://localhost:3000";
@@ -21,6 +22,8 @@ export const TEST_LIMITS: SourceLimits = {
   retryMinutes: 60,
   readTimeoutMs: 5000,
 };
+
+export const TEST_REVIEWS: ReviewLimits = { weekday: 0, time: "18:00", posts: 3, maxPosts: 5, waitMinutes: 30 };
 
 export async function startTestApp(
   options: { rateLimit?: boolean; aiClients?: AiClients; read?: SourceSetup["read"] } = {},
@@ -56,6 +59,8 @@ export async function startTestApp(
       limits: TEST_LIMITS,
     },
     drafts,
+    reviews: TEST_REVIEWS,
+    telegram: { client: { getMe: async () => ({ id: 1, username: "test_bot" }) }, codeMinutes: 15 },
     queueDrafts: async (posts) => void queued.push(...posts),
     rateLimit: options.rateLimit ?? false,
   });

@@ -10,6 +10,9 @@ import type { PreferenceStore } from "../preferences.ts";
 const PAGE_SIZE = 20;
 const idParams = z.object({ id: z.uuid() });
 const pageQuery = z.object({ page: z.coerce.number().int().min(1).max(1000).default(1) });
+const listQuery = pageQuery.extend({
+  status: z.enum(["draft", "awaiting_approval", "approved", "skipped"]).optional(),
+});
 
 const editBody = z.object({
   hook: z.string().trim().max(1000, "That opening line is too long.").optional(),
@@ -99,8 +102,8 @@ export function postRoutes(
   }));
 
   app.get("/api/posts", async (request) => {
-    const { page } = pageQuery.parse(request.query);
-    return { ...(await store.list(request.user.id, { page, pageSize: PAGE_SIZE })), maxBatch };
+    const { page, status } = listQuery.parse(request.query);
+    return { ...(await store.list(request.user.id, { page, status, pageSize: PAGE_SIZE })), maxBatch };
   });
 
   app.post("/api/posts", perUserLimit(10), async (request, reply) => {

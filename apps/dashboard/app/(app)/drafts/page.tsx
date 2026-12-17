@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getConnections, getPosts, getSources } from "@/lib/server";
-import { AutoRefresh } from "./auto-refresh";
-import { DraftCard } from "./draft-card";
+import { AutoRefresh } from "@/components/auto-refresh";
+import { DraftCard } from "@/components/draft-card";
+import { getConnections, getPosts, getSources, type PostStatus } from "@/lib/server";
 import { WriteDrafts } from "./write-drafts";
+
+const tabs: { status: PostStatus; label: string; empty: string }[] = [
+  { status: "draft", label: "Drafts", empty: "No drafts yet." },
+  { status: "approved", label: "Approved", empty: "Nothing is approved yet." },
+  { status: "skipped", label: "Skipped", empty: "Nothing was skipped." },
+];
 
 export const metadata: Metadata = { title: "Drafts" };
 
@@ -14,8 +20,11 @@ export default async function DraftsPage({
 }) {
   const query = await searchParams;
   const page = Math.min(Math.max(Math.trunc(Number(query.page)) || 1, 1), 1000);
+  const tab = tabs.find(({ status }) => status === query.show) ?? tabs[0]!;
+  const pageLink = (to: number) =>
+    `/drafts?${new URLSearchParams({ ...(tab !== tabs[0] && { show: tab.status }), page: String(to) })}`;
   const [{ posts, hasMore, unusedItems, maxBatch }, { sources }, connections] = await Promise.all([
-    getPosts(page),
+    getPosts({ page, status: tab.status }),
     getSources(),
     getConnections(),
   ]);
@@ -25,13 +34,25 @@ export default async function DraftsPage({
       <div className="grid gap-1">
         <h1 className="text-2xl font-semibold">Drafts</h1>
         <p className="max-w-prose text-muted">
-          Each draft comes with a quote card and a short video. Nothing is posted from here yet.
+          Each draft comes with a quote card and a short video. Approved posts wait here until publishing is ready.
         </p>
       </div>
       <WriteDrafts sources={sources} unusedItems={unusedItems} maxBatch={maxBatch} hasKey={connections.length > 0} />
+      <nav aria-label="Show" className="flex gap-1 border-b border-line">
+        {tabs.map(({ status, label }) => (
+          <Link
+            key={status}
+            href={status === "draft" ? "/drafts" : `/drafts?show=${status}`}
+            aria-current={status === tab.status ? "page" : undefined}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm ${status === tab.status ? "border-accent font-medium" : "border-transparent text-muted hover:text-ink"}`}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
       <AutoRefresh active={posts.some((post) => post.writing === "writing")} />
       {posts.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-line px-4 py-6 text-muted">No drafts yet.</p>
+        <p className="rounded-lg border border-dashed border-line px-4 py-6 text-muted">{tab.empty}</p>
       ) : (
         <ul className="grid grid-cols-1 gap-5">
           {posts.map((post) => (
@@ -43,13 +64,13 @@ export default async function DraftsPage({
       {(page > 1 || hasMore) && (
         <nav aria-label="Draft pages" className="flex items-center gap-4 text-sm">
           {page > 1 && (
-            <Link href={`/drafts?page=${page - 1}`} className="py-2 text-accent underline underline-offset-4">
+            <Link href={pageLink(page - 1)} className="py-2 text-accent underline underline-offset-4">
               Newer
             </Link>
           )}
           <span className="text-muted">Page {page}</span>
           {hasMore && (
-            <Link href={`/drafts?page=${page + 1}`} className="py-2 text-accent underline underline-offset-4">
+            <Link href={pageLink(page + 1)} className="py-2 text-accent underline underline-offset-4">
               Older
             </Link>
           )}

@@ -202,6 +202,9 @@ importers:
       '@social/sources':
         specifier: workspace:*
         version: link:../../packages/sources
+      '@social/telegram':
+        specifier: workspace:*
+        version: link:../../packages/telegram
       '@social/vault':
         specifier: workspace:*
         version: link:../../packages/vault
@@ -318,6 +321,8 @@ importers:
       undici:
         specifier: ^7.30.5
         version: 7.30.5
+
+  packages/telegram: {}
 
   packages/vault: {}
 

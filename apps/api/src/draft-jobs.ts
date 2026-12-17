@@ -18,6 +18,7 @@ export function createDraftQueue(redisUrl: string, name = "drafts") {
   return {
     queue,
     async add(posts: { id: string; userId: string }[]) {
+      if (posts.length === 0) return;
       // The ID stops a post from being queued twice.
       await queue.addBulk(posts.map(({ id, userId }) => ({ name: "write", data: { id, userId }, opts: { jobId: id } })));
     },

@@ -20,6 +20,7 @@
     "@social/media": "workspace:*",
     "@social/providers": "workspace:*",
     "@social/sources": "workspace:*",
+    "@social/telegram": "workspace:*",
     "@social/vault": "workspace:*",
     "better-auth": "^1.7.30",
     "bullmq": "^6.7.15",

@@ -145,7 +145,7 @@ Old work must be described as a retrospective, never as new.
 
 **Approval**
 
-Every post needs approval. Once a week the user gets the next week's drafts in one list and can approve them together. A post with no answer by its deadline moves to the next free slot.
+Every post needs approval. Once a week the user gets the next week's drafts in one list and can approve them together. A post with no answer stays in the list and joins the next review. Once step 7 gives posts a time slot, an unanswered post moves to the next free one.
 
 A full auto mode without approval may be added later, as a choice the user turns on, once drafts have proved reliable.
 
@@ -177,6 +177,9 @@ Every table except `users` carries a user ID.
 | `sources` | Type, settings, last fetched |
 | `items` | Source, title, text, link, date, privacy level, used flag |
 | `preferences` | Tone, style, banned phrases, client names, writing examples, card colours |
+| `review_settings` | Day, time and number of posts for the weekly review |
+| `reviews` | One batch of posts to approve, and why it is short |
+| `telegram_chats`, `telegram_codes`, `telegram_messages` | Linked chats, single-use link codes, and which message shows which post |
 | `posts` | Item, text, hook options, media, status, approval time |
 | `post_targets` | Post, connection, mode, scheduled time, status, platform post ID, error |
 | `schedule_plans` | Start, end, post count, allowed days and times, source mix |
@@ -288,7 +291,7 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 
 ## 11. Build plan
 
-**Progress:** steps 1 to 4 are built, except topic search, which needs a search provider to be chosen. Step 4 still needs its 10 good drafts from real sources with a real AI key. Content checks are done by code, not by the AI.
+**Progress:** steps 1 to 5 are built, except topic search, which needs a search provider to be chosen. Telegram still needs a real bot token and a check on a phone. Step 4 still needs its 10 good drafts from real sources with a real AI key. Content checks are done by code, not by the AI.
 
 Finish each step on real data before starting the next. The first KT's week estimates are removed because the scope has changed. Estimate again once step 1 is planned in detail.
 

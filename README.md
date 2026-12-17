@@ -2,7 +2,7 @@
 
 Turns a user's work and the topics they follow into social media posts. The full plan is in [docs/KT.md](docs/KT.md).
 
-**Status:** steps 1 to 4 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Topic search, weekly approval and publishing are not built yet.
+**Status:** steps 1 to 5 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Every week it prepares posts for approval, in the dashboard or in Telegram. Topic search and publishing are not built yet.
 
 ## Run it
 
@@ -39,6 +39,7 @@ pnpm typecheck
 | `packages/media` | Quote cards and videos |
 | `packages/providers` | AI providers, one file each |
 | `packages/sources` | Source readers, one file each |
+| `packages/telegram` | Telegram messages and buttons |
 | `packages/vault` | Encryption for keys and tokens |
 
 To change a table, edit `packages/db/src/schema.ts`, run `pnpm db:generate`, then `pnpm db:migrate`.
@@ -67,6 +68,16 @@ To add a kind of source, write one file like `feed.ts`, then add it to `catalog.
 4. The card and video are made. They're kept in `data/media`, can be deleted at any time, and are made again when needed.
 
 Client names are removed before anything is sent to the AI. Limits are `DRAFT_` and `MEDIA_` settings in `.env`.
+
+## Weekly approval
+
+At the day and time a user picks, the worker gathers posts: ones still waiting, then finished drafts, then new ones. When they're written, it sends an email and a Telegram message. Unanswered posts stay and join the next review.
+
+- Nobody can approve text they haven't seen. Each change gives a post a new version, and a decision only counts for the version that was shown.
+- "Approve all" leaves out posts with a warning.
+- Approved posts are locked. Undo the approval to change one.
+
+**To turn on Telegram:** open @BotFather in Telegram, send `/newbot`, and follow the steps. Put the token in `.env` as `TELEGRAM_BOT_TOKEN`, then restart the app. One bot serves every user, and each user links their own chat from the Review page. It needs no public address. Run only one worker at a time, because Telegram gives each message to one reader.
 
 ## Master key
 

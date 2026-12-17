@@ -12,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -235,6 +236,44 @@ export const preferences = pgTable("preferences", {
   updatedAt: updatedAt(),
 });
 
+/** When a user wants their posts for the week prepared. */
+export const reviewSettings = pgTable(
+  "review_settings",
+  {
+    userId: ownerId().primaryKey(),
+    enabled: boolean("enabled").notNull(),
+    /** 0 is Sunday. */
+    weekday: integer("weekday").notNull(),
+    /** Local time, such as 18:00, in the user's time zone. */
+    time: text("time").notNull(),
+    posts: integer("posts").notNull(),
+    email: boolean("email").notNull(),
+    nextAt: timestamp("next_at", { withTimezone: true }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("review_settings_next_at_idx").on(t.nextAt).where(sql`${t.enabled}`)],
+);
+
+export const reviewStatus = pgEnum("review_status", ["preparing", "ready"]);
+
+/** One batch of posts to approve together. */
+export const reviews = pgTable(
+  "reviews",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    status: reviewStatus("status").notNull().default("preparing"),
+    /** Why there are fewer posts than asked for, in our own words. */
+    problem: text("problem"),
+    readyAt: timestamp("ready_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("reviews_user_id_created_at_idx").on(t.userId, t.createdAt),
+    uniqueIndex("reviews_one_preparing_idx").on(t.userId).where(sql`${t.status} = 'preparing'`),
+  ],
+);
+
 export const postStatus = pgEnum("post_status", ["draft", "awaiting_approval", "approved", "skipped"]);
 export const writingState = pgEnum("writing_state", ["writing", "ready", "failed"]);
 
@@ -267,6 +306,12 @@ export const posts = pgTable(
     /** We picked the item, so we may swap it for another one if it can't be used. */
     autoPicked: boolean("auto_picked").notNull(),
     status: postStatus("status").notNull().default("draft"),
+    /** Goes up each time the text or card changes, so nobody approves a version they haven't seen. */
+    version: integer("version").notNull().default(1),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    reviewId: uuid("review_id").references(() => reviews.id, { onDelete: "set null" }),
+    /** A rewrite was asked for in Telegram, so the new version goes there. */
+    tellTelegram: boolean("tell_telegram").notNull().default(false),
     writing: writingState("writing").notNull().default("writing"),
     /** Why it couldn't be written, in our own words. */
     error: text("error"),
@@ -285,6 +330,41 @@ export const posts = pgTable(
   },
   (t) => [
     index("posts_user_id_created_at_idx").on(t.userId, t.createdAt),
+    index("posts_review_id_idx").on(t.reviewId),
     index("posts_writing_idx").on(t.createdAt).where(sql`${t.writing} = 'writing'`),
+  ],
+);
+
+/** The private Telegram chat a user linked. One chat belongs to one user. */
+export const telegramChats = pgTable("telegram_chats", {
+  userId: ownerId().primaryKey(),
+  chatId: text("chat_id").notNull().unique(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+/** Single-use codes for linking a chat. Only a hash is kept. */
+export const telegramCodes = pgTable("telegram_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  userId: ownerId(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
+/** Which post a Telegram message is about, so a button or a reply can be matched to it. */
+export const telegramMessages = pgTable(
+  "telegram_messages",
+  {
+    chatId: text("chat_id").notNull(),
+    messageId: integer("message_id").notNull(),
+    userId: ownerId(),
+    postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+    /** "post" shows a post, "edit" asks for new text, "note" asks what to change. */
+    kind: text("kind").notNull(),
+    version: integer("version").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.chatId, t.messageId] }),
+    index("telegram_messages_post_id_idx").on(t.postId),
   ],
 );

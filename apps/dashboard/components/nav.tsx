@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 
 const links = [
   { href: "/", label: "Overview" },
+  { href: "/review", label: "Review" },
   { href: "/drafts", label: "Drafts" },
   { href: "/sources", label: "Sources" },
   { href: "/style", label: "Style" },
@@ -30,7 +31,7 @@ export function Nav({ email }: { email: string }) {
 
   return (
     <header className="border-b border-line bg-surface">
-      <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3">
+      <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
         <p className="text-sm font-semibold text-accent">Social Automation</p>
         <nav aria-label="Main" className="-mx-3 flex flex-wrap gap-1 sm:mx-0">
           {links.map(({ href, label }) => {
@@ -48,7 +49,7 @@ export function Nav({ email }: { email: string }) {
           })}
         </nav>
         <div className="ml-auto flex min-w-0 items-center gap-3 text-sm">
-          <span title={email} className="truncate text-muted sm:max-w-40">
+          <span title={email} className="truncate text-muted sm:max-w-32">
             {email}
           </span>
           <button type="button" onClick={logOut} className="py-2 underline underline-offset-4">

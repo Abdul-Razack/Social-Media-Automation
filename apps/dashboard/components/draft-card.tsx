@@ -30,11 +30,25 @@ export function DraftCard({ post }: { post: Post }) {
     }
   }
 
+  /** Sends the version on screen, so text that changed elsewhere is never approved by mistake. */
+  const decide = (decision: "approved" | "skipped" | "reopen") =>
+    run(async () => {
+      const { changed } = await api<{ changed: number }>("POST", "/api/posts/decide", {
+        decision,
+        posts: [{ id: post.id, version: post.version }],
+      });
+      if (changed > 0) {
+        router.refresh();
+        throw new ApiError("This post changed since you opened the page. Read it again, then decide.");
+      }
+    });
+
   const text = [post.hook, post.body].filter(Boolean).join("\n\n");
   const title = post.source?.title ?? "New draft";
   // Changes with the draft, so the browser never shows an old card.
   const version = encodeURIComponent(post.updatedAt);
   const isWriting = post.writing === "writing";
+  const isOpen = post.status === "draft" || post.status === "awaiting_approval";
 
   return (
     <li className="grid grid-cols-1 gap-4 rounded-lg border border-line bg-surface p-5">
@@ -54,16 +68,16 @@ export function DraftCard({ post }: { post: Post }) {
           Writing this draft. It usually takes less than a minute.
         </p>
       )}
-      {post.writing === "failed" && post.error && <Notice tone="error">{post.error}</Notice>}
+      {!isWriting && post.error && <Notice tone="error">{post.error}</Notice>}
 
       {text && !isWriting && (
-        <div className="grid gap-5 sm:grid-cols-[1fr_15rem]">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-[minmax(0,1fr)_15rem]">
           {mode === "edit" ? (
             <EditDraft post={post} onClose={() => setMode("read")} />
           ) : (
-            <div className="grid content-start gap-4">
+            <div className="grid grid-cols-1 content-start gap-4">
               <p className="max-w-prose break-words whitespace-pre-wrap">{text}</p>
-              {post.hooks.length > 1 && (
+              {isOpen && post.hooks.length > 1 && (
                 <details>
                   <summary className="w-fit cursor-pointer py-1 text-sm text-accent">Try another opening line</summary>
                   <ul className="grid gap-1 pt-2">
@@ -122,12 +136,27 @@ export function DraftCard({ post }: { post: Post }) {
       {error && <Notice tone="error">{error}</Notice>}
 
       {mode === "read" && (
-        <div className="flex flex-wrap gap-x-5 border-t border-line pt-2">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-4">
+          {post.writing === "ready" && isOpen && (
+            <div className="flex gap-2">
+              <Button disabled={busy} onClick={() => decide("approved")} aria-label={`Approve: ${title}`}>
+                Approve
+              </Button>
+              <Button variant="quiet" disabled={busy} onClick={() => decide("skipped")} aria-label={`Skip: ${title}`}>
+                Skip
+              </Button>
+            </div>
+          )}
+          {!isOpen && (
+            <Button variant="quiet" disabled={busy} onClick={() => decide("reopen")} aria-label={`Undo: ${title}`}>
+              {post.status === "approved" ? "Undo approval" : "Bring it back"}
+            </Button>
+          )}
           {text && !isWriting && (
             <>
-              <button type="button" onClick={() => setMode("edit")} aria-label={`Edit draft: ${title}`} className={linkStyles}>
+              {isOpen && <button type="button" onClick={() => setMode("edit")} aria-label={`Edit draft: ${title}`} className={linkStyles}>
                 Edit
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() =>
@@ -142,7 +171,7 @@ export function DraftCard({ post }: { post: Post }) {
               </button>
             </>
           )}
-          {!isWriting && (
+          {!isWriting && isOpen && (
             <button type="button" onClick={() => setMode("rewrite")} aria-label={`Rewrite draft: ${title}`} className={linkStyles}>
               {text ? "Rewrite" : "Try again"}
             </button>

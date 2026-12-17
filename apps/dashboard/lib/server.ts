@@ -65,8 +65,22 @@ export interface Item {
   usedAt: string | null;
 }
 
+export type PostStatus = "draft" | "awaiting_approval" | "approved" | "skipped";
+
+export interface ReviewSettings {
+  enabled: boolean;
+  weekday: number;
+  time: string;
+  posts: number;
+  email: boolean;
+  timeZone: string;
+  nextAt: string | null;
+}
+
 export interface Post {
   id: string;
+  status: PostStatus;
+  version: number;
   writing: "writing" | "ready" | "failed";
   error: string | null;
   source: { title: string; url: string } | null;
@@ -123,9 +137,20 @@ export async function getPreferences() {
   return data ?? redirect("/login");
 }
 
-export async function getPosts(page = 1) {
+export async function getReview() {
+  const data = await read<{
+    settings: ReviewSettings;
+    latest: { status: "preparing" | "ready"; problem: string | null } | null;
+    maxPosts: number;
+    telegram: { available: boolean; linkedTo: string | null };
+  }>("/api/review");
+  return data ?? redirect("/login");
+}
+
+export async function getPosts({ page = 1, status }: { page?: number; status?: PostStatus } = {}) {
+  const query = new URLSearchParams({ page: String(page), ...(status && { status }) });
   const data = await read<{ posts: Post[]; hasMore: boolean; unusedItems: number; maxBatch: number }>(
-    `/api/posts?page=${page}`,
+    `/api/posts?${query}`,
   );
   return data ?? redirect("/login");
 }

@@ -2,16 +2,7 @@ import { schema, type Db } from "@social/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import type { Mailer } from "./mailer.ts";
-
-function isTimeZone(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { isTimeZone } from "./next-time.ts";
 
 export interface AuthOptions {
   db: Db;

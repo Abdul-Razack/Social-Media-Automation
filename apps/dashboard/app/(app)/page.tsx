@@ -1,18 +1,19 @@
 import Link from "next/link";
-import { getConnections, getPosts, getPreferences, getSources, requireUser } from "@/lib/server";
+import { getConnections, getPosts, getPreferences, getReview, getSources, requireUser } from "@/lib/server";
 
 const upcoming = [
-  "Approve a week of posts at once",
   "Connect LinkedIn, Instagram, Facebook and YouTube",
 ];
 
 export default async function OverviewPage() {
-  const [user, connections, { sources }, style, { posts, unusedItems }] = await Promise.all([
+  const [user, connections, { sources }, style, { posts, unusedItems }, review, waiting] = await Promise.all([
     requireUser(),
     getConnections(),
     getSources(),
     getPreferences(),
     getPosts(),
+    getReview(),
+    getPosts({ status: "awaiting_approval" }),
   ]);
   const working = connections.filter((connection) => connection.status === "working").length;
   const keyStatus =
@@ -57,6 +58,17 @@ export default async function OverviewPage() {
             : "Needs an AI key and a source",
       href: "/drafts",
       action: posts.length > 0 ? "View drafts" : "Write drafts",
+    },
+    {
+      title: "Approve your week",
+      status:
+        waiting.posts.length > 0
+          ? `${waiting.posts.length}${waiting.hasMore ? "+" : ""} waiting for you`
+          : review.settings.enabled
+            ? "Posts are prepared for you every week"
+            : "Let the app prepare posts every week",
+      href: "/review",
+      action: waiting.posts.length > 0 ? "Review posts" : review.settings.enabled ? "View review" : "Set it up",
     },
   ];
 

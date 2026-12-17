@@ -59,6 +59,16 @@ const envFields = z.object({
   MEDIA_FONT: withDefault("Sans"),
   MEDIA_VIDEO_SECONDS: whole(8, 3, 60),
   MEDIA_FFMPEG_PATH: withDefault("ffmpeg"),
+
+  // Weekly approval. Each one is explained in .env.example.
+  REVIEW_WEEKDAY: whole(0, 0, 6),
+  REVIEW_TIME: withDefault("18:00").pipe(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)),
+  REVIEW_POSTS: whole(5, 1, 100),
+  REVIEW_POSTS_MAX: whole(14, 1, 100),
+  REVIEW_WAIT_MINUTES: whole(30, 1, 1440),
+  TELEGRAM_BOT_TOKEN: z.preprocess(blankIsMissing, z.string().optional()),
+  TELEGRAM_API_URL: withDefault("https://api.telegram.org").pipe(z.url()).transform((url) => url.replace(/\/+$/, "")),
+  TELEGRAM_CODE_MINUTES: whole(15, 1, 1440),
 });
 
 const between = (value: number, min: number, max: number) => value >= min && value <= max;
@@ -70,6 +80,7 @@ const envSchema = envFields
   .refine((env) => between(env.DRAFT_LENGTH, env.DRAFT_LENGTH_MIN, env.DRAFT_LENGTH_MAX), {
     path: ["DRAFT_LENGTH"],
   })
+  .refine((env) => env.REVIEW_POSTS <= env.REVIEW_POSTS_MAX, { path: ["REVIEW_POSTS"] })
   .refine((env) => env.SOURCE_AGE_DAYS <= env.SOURCE_AGE_DAYS_MAX, { path: ["SOURCE_AGE_DAYS"] });
 
 export type Env = z.infer<typeof envSchema>;

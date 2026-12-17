@@ -1,7 +1,7 @@
 import {
   CARD_SIZES, checkPost, PROBLEM_MESSAGES, type Draft, type Material, type Problem,
 } from "@social/content";
-import { and, asc, count, desc, eq, gte, isNotNull, isNull, or, schema, sql, type Db } from "@social/db";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, schema, sql, type Db } from "@social/db";
 import type { Card } from "@social/media";
 import type { DraftSetup } from "./draft-settings.ts";
 import type { PreferenceStore } from "./preferences.ts";
@@ -29,6 +29,7 @@ const toMaterial = (source: NonNullable<Post["source"]>): Material => ({
 const toPublic = (post: Post) => ({
   id: post.id,
   status: post.status,
+  version: post.version,
   writing: post.writing,
   error: post.error,
   source: post.source && { title: post.source.title, url: post.source.url },
@@ -44,6 +45,7 @@ const toPublic = (post: Post) => ({
   updatedAt: post.updatedAt,
 });
 
+export type Decision = "approved" | "skipped" | "reopen";
 export type PublicPost = ReturnType<typeof toPublic>;
 
 /** Every function a user can reach needs their ID, so no query can run without an owner. */
@@ -95,22 +97,32 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
     const [row] = await tx
       .select({ total: count() })
       .from(posts)
-      .where(and(eq(posts.userId, userId), eq(posts.status, "draft")));
+      .where(and(eq(posts.userId, userId), inArray(posts.status, ["draft", "awaiting_approval"])));
     if (row!.total + extra > setup.limits.maxOpen) {
       throw new PostRequestError(
-        `You can have up to ${setup.limits.maxOpen} drafts waiting, and you have ${row!.total}. Delete some first.`,
+        `You can have up to ${setup.limits.maxOpen} drafts waiting, and you have ${row!.total}. Approve, skip or delete some first.`,
       );
     }
+  }
+
+  /** Approved and skipped posts are locked until they're reopened. */
+  function checkOpen(post: Post) {
+    if (post.writing === "writing") throw new PostRequestError("This draft is still being written.");
+    if (post.status === "approved") throw new PostRequestError("This post is approved. Undo that before changing it.");
+    if (post.status === "skipped") throw new PostRequestError("This post was skipped. Bring it back before changing it.");
   }
 
   return {
     find,
 
-    async list(userId: string, { page, pageSize }: { page: number; pageSize: number }) {
+    async list(
+      userId: string,
+      { page, pageSize, status }: { page: number; pageSize: number; status?: Post["status"] },
+    ) {
       const rows = await db
         .select()
         .from(posts)
-        .where(eq(posts.userId, userId))
+        .where(and(eq(posts.userId, userId), status ? eq(posts.status, status) : undefined))
         .orderBy(desc(posts.createdAt), asc(posts.id))
         .limit(pageSize + 1)
         .offset((page - 1) * pageSize);
@@ -125,8 +137,17 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
       };
     },
 
+    /** Posts waiting for approval, oldest first. */
+    async listWaiting(userId: string) {
+      return db
+        .select()
+        .from(posts)
+        .where(and(eq(posts.userId, userId), eq(posts.status, "awaiting_approval")))
+        .orderBy(asc(posts.createdAt), asc(posts.id));
+    },
+
     /** Picks items and saves empty posts. The worker writes them. */
-    async start(userId: string, input: { count: number; sourceId?: string }) {
+    async start(userId: string, input: { count: number; sourceId?: string; reviewId?: string }) {
       return db.transaction(async (tx) => {
         await lockUser(tx, userId);
         await checkRoom(tx, userId, input.count);
@@ -136,7 +157,7 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
         }
         const rows = await tx
           .insert(posts)
-          .values(picked.map((itemId) => ({ userId, itemId, autoPicked: true })))
+          .values(picked.map((itemId) => ({ userId, itemId, autoPicked: true, reviewId: input.reviewId })))
           .returning();
         return rows.map(toPublic);
       });
@@ -165,7 +186,7 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
       return db.transaction(async (tx) => {
         const [post] = await tx.select().from(posts).where(owned(userId, id)).for("update");
         if (!post) return null;
-        if (post.writing === "writing") throw new PostRequestError("This draft is still being written.");
+        checkOpen(post);
         if (!post.source || !post.card) throw new PostRequestError("This draft has no text yet. Try writing it again.");
         const text = {
           hook: changes.hook ?? post.hook,
@@ -177,22 +198,54 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
         });
         const [row] = await tx
           .update(posts)
-          .set({ hook: text.hook, body: text.body, card: { ...post.card, text: text.cardText }, problems })
+          .set({ hook: text.hook, body: text.body, card: { ...post.card, text: text.cardText }, problems, version: post.version + 1, error: null })
           .where(owned(userId, id))
           .returning();
         return toPublic(row!);
       });
     },
 
-    async rewrite(userId: string, id: string, note: string | null) {
-      const [row] = await db
-        .update(posts)
-        .set({ writing: "writing", note, error: null })
-        .where(and(owned(userId, id), sql`${posts.writing} <> 'writing'`))
-        .returning();
-      if (row) return toPublic(row);
-      if (await find(userId, id)) throw new PostRequestError("This draft is still being written.");
-      return null;
+    async rewrite(userId: string, id: string, note: string | null, { tellTelegram = false } = {}) {
+      return db.transaction(async (tx) => {
+        const [post] = await tx.select().from(posts).where(owned(userId, id)).for("update");
+        if (!post) return null;
+        checkOpen(post);
+        const [row] = await tx
+          .update(posts)
+          .set({ writing: "writing", note, error: null, tellTelegram })
+          .where(owned(userId, id))
+          .returning();
+        return toPublic(row!);
+      });
+    },
+
+    /**
+     * Approves, skips or reopens posts. Each one is only changed if the user
+     * saw its latest version, so text that changed meanwhile is never approved.
+     */
+    async decide(userId: string, decision: Decision, seen: { id: string; version: number }[]) {
+      return db.transaction(async (tx) => {
+        const done: PublicPost[] = [];
+        let changed = 0;
+        // In a fixed order, so two requests can't wait for each other.
+        for (const { id, version } of [...seen].sort((a, b) => a.id.localeCompare(b.id))) {
+          const [post] = await tx.select().from(posts).where(owned(userId, id)).for("update");
+          if (!post || post.version !== version || post.writing === "writing" || (decision === "approved" && post.writing !== "ready")) {
+            changed++;
+            continue;
+          }
+          const [row] = await tx
+            .update(posts)
+            .set({
+              status: decision === "reopen" ? (post.reviewId ? "awaiting_approval" : "draft") : decision,
+              approvedAt: decision === "approved" ? (post.approvedAt ?? new Date()) : null,
+            })
+            .where(owned(userId, id))
+            .returning();
+          done.push(toPublic(row!));
+        }
+        return { done, changed };
+      });
     },
 
     async remove(userId: string, id: string) {
@@ -261,12 +314,25 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
       const { cardText: _, ...text } = draft;
       await db
         .update(posts)
-        .set({ ...text, ...details, writing: "ready", error: null, note: null })
+        .set({ ...text, ...details, writing: "ready", error: null, note: null, version: sql`${posts.version} + 1` })
         .where(owned(userId, id));
     },
 
+    /** If a rewrite fails, the old text stays and can still be approved. */
     async saveFailure(userId: string, id: string, error: string) {
-      await db.update(posts).set({ writing: "failed", error }).where(owned(userId, id));
+      await db
+        .update(posts)
+        .set({ writing: sql`case when ${posts.body} = '' then 'failed' else 'ready' end::writing_state`, error, note: null })
+        .where(owned(userId, id));
+    },
+
+    /** Rewrites asked for in Telegram that are done. Each one is only given out once. */
+    async takeRewritten() {
+      return db
+        .update(posts)
+        .set({ tellTelegram: false })
+        .where(and(eq(posts.tellTelegram, true), ne(posts.writing, "writing"), ne(posts.body, "")))
+        .returning();
     },
   };
 }

@@ -2,6 +2,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { sql, type Db } from "@social/db";
 import { createAiClients, type AiClients } from "@social/providers";
+import type { Telegram } from "@social/telegram";
 import type { Vault } from "@social/vault";
 import { fromNodeHeaders } from "better-auth/node";
 import Fastify, { type FastifyServerOptions } from "fastify";
@@ -14,10 +15,13 @@ import { createPostStore } from "./posts.ts";
 import { createPreferenceStore } from "./preferences.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
+import { createReviewStore, type ReviewLimits } from "./reviews.ts";
 import { postRoutes } from "./routes/posts.ts";
+import { reviewRoutes } from "./routes/review.ts";
 import { sourceRoutes } from "./routes/sources.ts";
 import type { SourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
+import { createTelegramLinks } from "./telegram-links.ts";
 import { createWriter } from "./writer.ts";
 
 export interface SignedInUser {
@@ -42,6 +46,8 @@ export interface AppOptions {
   aiClients?: AiClients;
   sources: SourceSetup;
   drafts: DraftSetup;
+  reviews: ReviewLimits;
+  telegram: { client: Pick<Telegram, "getMe"> | null; codeMinutes: number };
   /** Tells the worker there are drafts to write. */
   queueDrafts: (posts: { id: string; userId: string }[]) => Promise<void>;
   appUrl: string;
@@ -119,8 +125,17 @@ export async function buildApp(options: AppOptions) {
       limits: options.sources.limits,
     });
     const preferences = createPreferenceStore(options.db, options.drafts.preferenceLimits);
+    const posts = createPostStore({ db: options.db, preferences, setup: options.drafts });
+    reviewRoutes(secured, {
+      reviews: createReviewStore({ db: options.db, posts, limits: options.reviews }),
+      posts,
+      limits: options.reviews,
+      links: createTelegramLinks(options.db, options.telegram.codeMinutes),
+      telegram: options.telegram.client,
+      queueDrafts: options.queueDrafts,
+    });
     postRoutes(secured, {
-      store: createPostStore({ db: options.db, preferences, setup: options.drafts }),
+      store: posts,
       preferences,
       connections: store,
       setup: options.drafts,
