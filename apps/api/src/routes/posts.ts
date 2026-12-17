@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { ConnectionStore } from "../connections.ts";
 import type { DraftSetup } from "../draft-settings.ts";
+import type { MediaLinks } from "../media-links.ts";
 import { toCard, type PostStore } from "../posts.ts";
 import type { PreferenceStore } from "../preferences.ts";
 
@@ -51,6 +52,17 @@ async function sendFile(request: FastifyRequest, reply: FastifyReply, path: stri
     .header("content-range", `bytes ${start}-${end}/${size}`)
     .header("content-length", end - start + 1)
     .send(createReadStream(path, { start, end }));
+}
+
+/** For platforms that fetch an image themselves. No login, but only with a short-lived key we made. */
+export function mediaRoute(app: FastifyInstance, { store, setup, links }: { store: PostStore; setup: DraftSetup; links: MediaLinks }) {
+  app.get("/api/media/card.jpg", async (request, reply) => {
+    const { key } = z.object({ key: z.string().max(2000).default("") }).catch({ key: "" }).parse(request.query);
+    const found = links.read(key);
+    const post = found && (await store.find(found.userId, found.postId));
+    if (!post?.card) return reply.status(404).send({ message: "That file isn't available." });
+    return sendFile(request, reply, await setup.media.card(toCard(post.card)), "image/jpeg");
+  });
 }
 
 /** Registered behind the login check in app.ts. */

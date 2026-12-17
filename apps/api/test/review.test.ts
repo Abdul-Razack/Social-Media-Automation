@@ -7,9 +7,10 @@ import { createPostStore, type PostStore } from "../src/posts.ts";
 import { createPreferenceStore } from "../src/preferences.ts";
 import { createAnnouncer, createReviewQueue, startReviewJobs } from "../src/review-jobs.ts";
 import { createReviewStore, type ReviewStore } from "../src/reviews.ts";
+import { createSchedule } from "../src/schedule.ts";
 import { createTelegramBot, type TelegramBot } from "../src/telegram-bot.ts";
 import { createTelegramLinks, type TelegramLinks } from "../src/telegram-links.ts";
-import { startTestApp, TEST_REVIEWS, type TestApp } from "./helpers.ts";
+import { startTestApp, TEST_PUBLISHING, TEST_REVIEWS, type TestApp } from "./helpers.ts";
 
 /** A pretend Telegram that keeps what was sent. */
 const chat = {
@@ -52,7 +53,7 @@ const toWrite: string[] = [];
 
 beforeAll(async () => {
   t = await startTestApp();
-  posts = createPostStore({ db: t.db, preferences: createPreferenceStore(t.db, t.drafts.preferenceLimits), setup: t.drafts });
+  posts = createPostStore({ db: t.db, preferences: createPreferenceStore(t.db, t.drafts.preferenceLimits), setup: t.drafts, schedule: createSchedule({ db: t.db, limits: TEST_PUBLISHING }) });
   reviews = createReviewStore({ db: t.db, posts, limits: TEST_REVIEWS });
   links = createTelegramLinks(t.db, 15);
   bot = createTelegramBot({
@@ -280,6 +281,29 @@ describe("telegram", () => {
     await click(/^Skip$/);
     expect((await reload(post.id)).status).toBe("skipped");
     for (const row of chat.sent.flatMap((m) => m.buttons ?? []).flat()) expect(Buffer.byteLength(row.data)).toBeLessThanOrEqual(64);
+  });
+
+  it("says when an approved post goes out, and why it can't be undone later", async () => {
+    await link();
+    const post = await addPost({ status: "awaiting_approval" });
+    const connectionId = randomUUID();
+    await t.db.insert(schema.connections).values({
+      id: connectionId, userId: asha.id, type: "platform", provider: "meta", label: "Asha", encryptedSecret: "x", secretHint: "",
+    });
+    await t.db.insert(schema.accounts).values({
+      id: randomUUID(), userId: asha.id, connectionId, platform: "facebook", externalId: "1", name: "Shop",
+      options: { format: "image", privacy: "public" }, active: true,
+    });
+    await sendAll();
+    await click(/^Approve$/);
+    expect(chat.notes.at(-1)).toMatch(/^Approved\. It goes out on \w{3},? \d+ \w{3},? 09:00\.$/);
+    await t.db.insert(schema.postTargets).values({
+      userId: asha.id, postId: post.id, platform: "facebook", accountExternalId: "1", accountName: "Shop", status: "published",
+      dueAt: new Date(), nextTryAt: new Date(),
+    });
+    await click(/Undo/);
+    expect(chat.notes.at(-1)).toMatch(/already out/);
+    expect((await reload(post.id)).status).toBe("approved");
   });
 
   it("approves all shown posts, except ones with a warning or changed since", async () => {

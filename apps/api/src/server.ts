@@ -8,6 +8,8 @@ import { loadEnv } from "./env.ts";
 import { loggerOptions } from "./logging.ts";
 import { createMailer } from "./mailer.ts";
 import { allowSlowConnections } from "./network.ts";
+import { createPublishQueue } from "./publish-jobs.ts";
+import { createPublishSetup } from "./publish-settings.ts";
 import { createReviewQueue } from "./review-jobs.ts";
 import { reviewLimits } from "./reviews.ts";
 import { createSourceSetup } from "./source-settings.ts";
@@ -18,6 +20,7 @@ const { db, close } = createDb(env.DATABASE_URL);
 
 const draftQueue = createDraftQueue(env.REDIS_URL);
 const reviewQueue = createReviewQueue(env.REDIS_URL);
+const publishQueue = createPublishQueue(env.REDIS_URL);
 
 const app = await buildApp({
   db,
@@ -28,6 +31,8 @@ const app = await buildApp({
   queueDrafts: draftQueue.add,
   reviews: reviewLimits(env),
   checkReviews: reviewQueue.checkNow,
+  publishing: createPublishSetup(env),
+  checkPublishing: publishQueue.checkNow,
   telegram: {
     client: env.TELEGRAM_BOT_TOKEN ? createTelegram({ token: env.TELEGRAM_BOT_TOKEN, apiUrl: env.TELEGRAM_API_URL }) : null,
     codeMinutes: env.TELEGRAM_CODE_MINUTES,
@@ -40,7 +45,7 @@ const app = await buildApp({
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     await app.close();
-    await Promise.all([draftQueue.stop(), reviewQueue.stop()]);
+    await Promise.all([draftQueue.stop(), reviewQueue.stop(), publishQueue.stop()]);
     await close();
     process.exit(0);
   });

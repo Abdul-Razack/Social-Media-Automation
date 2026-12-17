@@ -5,20 +5,27 @@ import { createAiClients, type AiClients } from "@social/providers";
 import type { Telegram } from "@social/telegram";
 import type { Vault } from "@social/vault";
 import { fromNodeHeaders } from "better-auth/node";
-import Fastify, { type FastifyServerOptions } from "fastify";
+import Fastify, { type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { ZodError } from "zod";
 import { createAuth } from "./auth.ts";
 import { createConnectionStore } from "./connections.ts";
 import type { DraftSetup } from "./draft-settings.ts";
 import type { Mailer } from "./mailer.ts";
+import { createMediaLinks } from "./media-links.ts";
+import { createAccountStore } from "./platform-accounts.ts";
 import { createPostStore } from "./posts.ts";
 import { createPreferenceStore } from "./preferences.ts";
+import type { PublishSetup } from "./publish-settings.ts";
+import { createPublisher } from "./publisher.ts";
+import { accountRoutes, signInCallbackRoute } from "./routes/accounts.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { createReviewStore, type ReviewLimits } from "./reviews.ts";
-import { postRoutes } from "./routes/posts.ts";
+import { mediaRoute, postRoutes } from "./routes/posts.ts";
 import { reviewRoutes } from "./routes/review.ts";
+import { scheduleRoutes } from "./routes/schedule.ts";
 import { sourceRoutes } from "./routes/sources.ts";
+import { createSchedule } from "./schedule.ts";
 import type { SourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
 import { createTelegramLinks } from "./telegram-links.ts";
@@ -48,6 +55,8 @@ export interface AppOptions {
   drafts: DraftSetup;
   reviews: ReviewLimits;
   checkReviews: () => Promise<void>;
+  publishing: PublishSetup;
+  checkPublishing: () => Promise<void>;
   telegram: { client: Pick<Telegram, "getMe"> | null; codeMinutes: number };
   /** Tells the worker there are drafts to write. */
   queueDrafts: (posts: { id: string; userId: string }[]) => Promise<void>;
@@ -97,6 +106,16 @@ export async function buildApp(options: AppOptions) {
 
   authRoutes(app, { auth, appUrl: options.appUrl });
 
+  const signedInUser = async (request: FastifyRequest) =>
+    (await auth.api.getSession({ headers: fromNodeHeaders(request.headers) }))?.user ?? null;
+  const schedule = createSchedule({ db: options.db, limits: options.publishing.limits });
+  const accounts = createAccountStore({ db: options.db, vault: options.vault, setup: options.publishing });
+  const links = createMediaLinks(options.vault, options.appUrl);
+  const preferences = createPreferenceStore(options.db, options.drafts.preferenceLimits);
+  const posts = createPostStore({ db: options.db, preferences, setup: options.drafts, schedule });
+  signInCallbackRoute(app, { store: accounts, plan: schedule.planNow, appUrl: options.appUrl, userOf: signedInUser });
+  mediaRoute(app, { store: posts, setup: options.drafts, links });
+
   // Everything registered in here needs a login.
   await app.register(async (secured) => {
     secured.decorateRequest("user", null as unknown as SignedInUser);
@@ -106,9 +125,9 @@ export async function buildApp(options: AppOptions) {
       if (!SAFE_METHODS.has(request.method) && request.headers.origin !== options.appUrl) {
         return reply.status(403).send({ message: "This request came from an unknown site." });
       }
-      const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
-      if (!session) return reply.status(401).send({ message: "Log in to continue." });
-      const { id, name, email, timeZone, plan } = session.user;
+      const user = await signedInUser(request);
+      if (!user) return reply.status(401).send({ message: "Log in to continue." });
+      const { id, name, email, timeZone, plan } = user;
       request.user = { id, name, email, timeZone: timeZone ?? "UTC", plan: plan ?? "free" };
       reply.header("cache-control", "no-store");
     });
@@ -125,8 +144,16 @@ export async function buildApp(options: AppOptions) {
       store: createSourceStore({ db: options.db, ...options.sources }),
       limits: options.sources.limits,
     });
-    const preferences = createPreferenceStore(options.db, options.drafts.preferenceLimits);
-    const posts = createPostStore({ db: options.db, preferences, setup: options.drafts });
+    accountRoutes(secured, { store: accounts, plan: schedule.planNow });
+    scheduleRoutes(secured, {
+      schedule,
+      publisher: createPublisher({
+        db: options.db, vault: options.vault, accounts, setup: options.publishing, media: options.drafts.media, links,
+      }),
+      accounts,
+      limits: options.publishing.limits,
+      checkPublishing: options.checkPublishing,
+    });
     reviewRoutes(secured, {
       reviews: createReviewStore({ db: options.db, posts, limits: options.reviews }),
       posts,
@@ -135,6 +162,7 @@ export async function buildApp(options: AppOptions) {
       telegram: options.telegram.client,
       checkReviews: options.checkReviews,
       queueDrafts: options.queueDrafts,
+      replan: schedule.replan,
     });
     postRoutes(secured, {
       store: posts,

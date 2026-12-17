@@ -157,11 +157,13 @@ The planner fills the calendar slots and keeps about 5 to 7 drafts ready ahead o
 
 | Mode | What happens at the planned time | When it is used |
 |---|---|---|
-| **Automatic through Buffer** | Buffer publishes the approved post by itself | LinkedIn only, from the first version |
+| **Automatic through Buffer** | Our system hands the approved post to Buffer, which publishes it straight away | LinkedIn only, from the first version |
 | **Automatic, direct** | Our system publishes the approved post by itself | All other platforms. LinkedIn only if LinkedIn approves it |
 | **Post now** | The user gets a reminder with a "Post now" button, and their click publishes the post | Optional LinkedIn fallback for users without Buffer |
 
-Approved LinkedIn posts are sent to Buffer with their planned time. If the user edits, moves or skips a post after that, the change must also be made in Buffer.
+LinkedIn posts are handed to Buffer at their planned time, not earlier. An earlier version of this plan sent them ahead of time. Waiting means a user can move or undo a post until it goes out, with nothing to change in Buffer, and Buffer's limit of 10 waiting posts never matters.
+
+A post goes to every account that's switched on at that moment. With several accounts on one platform, all start switched off, so nothing lands on a client's Page by surprise. If the server was off and a post is more than 6 hours late, it gets its next free time instead, so a pile of old posts never goes out at once.
 
 Failed posts retry, then alert the user. Before a retry, the system checks whether the first attempt went through, so nothing is posted twice.
 
@@ -180,14 +182,17 @@ Every table except `users` carries a user ID.
 | `review_settings` | Day, time and number of posts for the weekly review |
 | `reviews` | One batch of posts to approve, and why it is short |
 | `telegram_chats`, `telegram_codes`, `telegram_messages` | Linked chats, single-use link codes, and which message shows which post |
-| `posts` | Item, text, hook options, media, status, approval time |
-| `post_targets` | Post, connection, mode, scheduled time, status, platform post ID, error |
+| `posts` | Item, text, hook options, media, status, approval time, planned time |
+| `accounts` | One place to post to, such as a Facebook Page: what to post there, and whether it's switched on |
+| `sign_ins` | Sign-ins on a platform that were started but not finished |
+| `posting_settings` | The days and times posts go out, and whether posting is paused |
+| `post_targets` | One post going to one account: time, status, encrypted progress, platform post ID, link, error |
 | `schedule_plans` | Start, end, post count, allowed days and times, source mix |
 | `usage` | Drafts and posts per user per month, ready for billing |
 
 **Post status:** draft, awaiting approval, approved, skipped.
 
-**Target status:** scheduled, waiting for "Post now", published, failed. This is tracked per platform, because one can succeed while another fails.
+**Target status:** scheduled, publishing, published, failed. This is tracked per platform, because one can succeed while another fails.
 
 ## 8. LinkedIn rules
 
@@ -215,7 +220,7 @@ LinkedIn's own site lists Buffer as a partner for scheduling posts, including on
 - Buffer's API can schedule posts that publish automatically [11].
 - Other users connect with OAuth through a Buffer app client [12]. Callback addresses need HTTPS, even in local development.
 - Buffer access tokens last about an hour. Refresh tokens change on every use, and reusing an old one disconnects the user, so only one process may refresh a token at a time [12].
-- The free plan includes API access and 10 queued posts per channel. This is how many can wait at once, not a total, so the system sends more posts as slots free up. Paid plans start at $60 a year for one channel [13].
+- The free plan includes API access and 10 queued posts per channel. This is how many can wait at once, not a total. Posts are handed over at their planned time, so they don't fill it. Paid plans start at $60 a year for one channel [13].
 - **Confirm with Buffer before launch that a paid SaaS is allowed.** Its docs support third-party apps, but its terms describe "internal" use of the API [14].
 
 ### The direct route: Community Management API
@@ -255,15 +260,17 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 
 | Platform | Posting limit | Needed for the owner's account | Needed for other users |
 |---|---|---|---|
-| Instagram (business or creator) | Meta's page gives both 50 and 100 posts per 24 hours [15]. Plan for 50 | No app review [16] | Meta app review and business verification [16] |
+| Instagram (business or creator) | Meta's page gives both 50 and 100 posts per 24 hours [15]. Plan for 50. Captions up to 2,200 characters | No app review [16] | Meta app review and business verification [16] |
 | Facebook Page | No fixed number found. The API supports scheduled posts [17] | Expected to need no review. Confirm | Expected to need Meta review. Confirm |
 | Threads | 250 posts per 24 hours [18] | Expected to need no review. Confirm | Expected to need Meta review. Confirm |
 | Bluesky | 11,666 new records per day [19] | None known. Confirm | None known. Confirm |
 | YouTube | 100 uploads per day, shared by all users of the product [20] | A video for every post | Google app verification may be needed. Confirm |
 | X | Paid: $0.015 per post, or $0.20 with a link [21] | Payment per post | Payment per post. Decide who pays |
 
-- Instagram posts need an image. It must be a JPEG at a public address when the post is published [15].
-- Instagram no longer requires a linked Facebook Page if the user connects with Instagram Login or Unified Login [16].
+- Instagram image posts need a JPEG at a public address when the post is published [15]. Videos can be uploaded directly, so Reels work without one.
+- Posts made while the Meta app is in Development mode can only be seen by people with a role on the app [23].
+- While the Google app's status is "Testing", a connection stops working after 7 days [24].
+- Instagram no longer requires a linked Facebook Page if the user connects with Instagram Login or Unified Login [16]. The first version uses Facebook Login, which does need one, because one login then covers both Facebook and Instagram.
 - Instagram access lasts 60 days and can be refreshed before it expires [16].
 - Since November 2, 2026, YouTube no longer forces uploads from unverified apps to private [22].
 - Recheck this table before building each adapter.
@@ -278,6 +285,8 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 20. [YouTube quota costs](https://developers.google.com/youtube/v3/determine_quota_cost)
 21. [X API pricing](https://docs.x.com/x-api/getting-started/pricing)
 22. [YouTube API revision history](https://developers.google.com/youtube/v3/revision_history)
+23. [Meta app modes](https://developers.facebook.com/documentation/development/build-and-test/app-modes.md)
+24. [Google OAuth: refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 
 ## 10. Security
 
@@ -291,7 +300,7 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 
 ## 11. Build plan
 
-**Progress:** steps 1 to 5 are built, except topic search, which needs a search provider to be chosen. Telegram still needs a real bot token and a check on a phone. Step 4 still needs its 10 good drafts from real sources with a real AI key. Content checks are done by code, not by the AI.
+**Progress:** steps 1 to 6 are built, except topic search, which needs a search provider to be chosen. Step 6 was tested against pretend platforms only. It is done when a real post appears on each of the owner's accounts, which needs the Buffer key and the Meta and Google apps. Telegram still needs a real bot token and a check on a phone. Step 4 still needs its 10 good drafts from real sources with a real AI key. Content checks are done by code, not by the AI.
 
 Finish each step on real data before starting the next. The first KT's week estimates are removed because the scope has changed. Estimate again once step 1 is planned in detail.
 
@@ -358,7 +367,7 @@ social-automation/
 | `SESSION_SECRET` | Login sessions |
 | `APP_URL` | Public HTTPS address used for connection callbacks |
 | `BUFFER_CLIENT_ID`, `BUFFER_CLIENT_SECRET` | The product's Buffer app client |
-| `META_APP_ID`, `META_APP_SECRET` | The product's Meta app, for Instagram and Facebook |
+| `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | The product's Meta app, for Instagram and Facebook |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The product's Google app, for YouTube |
 | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | The product's LinkedIn app, only for the later direct connection |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` | The product's GitHub App |

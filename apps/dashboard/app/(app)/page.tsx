@@ -1,12 +1,8 @@
 import Link from "next/link";
-import { getConnections, getPosts, getPreferences, getReview, getSources, requireUser } from "@/lib/server";
-
-const upcoming = [
-  "Connect LinkedIn, Instagram, Facebook and YouTube",
-];
+import { getAccounts, getConnections, getPosts, getPreferences, getReview, getSchedule, getSources, requireUser } from "@/lib/server";
 
 export default async function OverviewPage() {
-  const [user, connections, { sources }, style, { posts, unusedItems }, review, waiting] = await Promise.all([
+  const [user, connections, { sources }, style, { posts, unusedItems }, review, waiting, social, schedule] = await Promise.all([
     requireUser(),
     getConnections(),
     getSources(),
@@ -14,6 +10,8 @@ export default async function OverviewPage() {
     getPosts(),
     getReview(),
     getPosts({ status: "awaiting_approval" }),
+    getAccounts(),
+    getSchedule(),
   ]);
   const working = connections.filter((connection) => connection.status === "working").length;
   const keyStatus =
@@ -26,6 +24,8 @@ export default async function OverviewPage() {
           : "Working, with a backup";
 
   const itemCount = sources.reduce((total, source) => total + source.itemCount, 0);
+  const broken = social.connections.filter(({ problem }) => problem).length;
+  const failed = schedule.past.filter(({ targets }) => targets.some(({ status }) => status === "failed")).length;
   const steps = [
     {
       title: "Add your AI key",
@@ -70,6 +70,30 @@ export default async function OverviewPage() {
       href: "/review",
       action: waiting.posts.length > 0 ? "Review posts" : review.settings.enabled ? "View review" : "Set it up",
     },
+    {
+      title: "Connect your social accounts",
+      status:
+        broken > 0
+          ? "One of your accounts has a problem"
+          : schedule.accounts.length > 0
+            ? `Posting to ${new Intl.ListFormat("en").format(schedule.accounts.map(({ name }) => name))}`
+            : "LinkedIn, Instagram, Facebook and YouTube",
+      href: "/connections#accounts-heading",
+      action: social.connections.length > 0 ? "View accounts" : "Connect one",
+    },
+    {
+      title: "Let them go out",
+      status:
+        failed > 0
+          ? `${failed} ${failed === 1 ? "post" : "posts"} had a problem`
+          : schedule.settings.paused
+            ? "Paused"
+            : schedule.upcoming.length > 0
+              ? `${schedule.upcoming.length} planned`
+              : "Approved posts are sent at the times you choose",
+      href: "/schedule",
+      action: "View schedule",
+    },
   ];
 
   return (
@@ -86,12 +110,6 @@ export default async function OverviewPage() {
             <Link href={href} className="ml-auto text-sm text-accent underline underline-offset-4">
               {action}
             </Link>
-          </li>
-        ))}
-        {upcoming.map((step) => (
-          <li key={step} className="flex flex-wrap items-center gap-x-4 px-4 py-4 text-muted">
-            <span>{step}</span>
-            <span className="ml-auto text-sm">Coming soon</span>
           </li>
         ))}
       </ol>

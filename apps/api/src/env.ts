@@ -8,6 +8,8 @@ const whole = (fallback: number, min: number, max: number) =>
 
 const withDefault = (fallback: string) => z.preprocess(blankIsMissing, z.string().default(fallback));
 
+const optional = z.preprocess(blankIsMissing, z.string().optional());
+
 const envFields = z.object({
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
@@ -69,11 +71,38 @@ const envFields = z.object({
   TELEGRAM_BOT_TOKEN: z.preprocess(blankIsMissing, z.string().optional()),
   TELEGRAM_API_URL: withDefault("https://api.telegram.org").pipe(z.url()).transform((url) => url.replace(/\/+$/, "")),
   TELEGRAM_CODE_MINUTES: whole(15, 1, 1440),
+
+  // Publishing. Each one is explained in .env.example.
+  PUBLISH_WEEKDAYS: withDefault("1,2,3,4,5").pipe(z.string().regex(/^[0-6](,[0-6])*$/)).transform((days) => [...new Set(days.split(",").map(Number))].sort()),
+  PUBLISH_TIMES: withDefault("09:00").pipe(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(,([01]\d|2[0-3]):[0-5]\d)*$/)).transform((times) => [...new Set(times.split(","))].sort()),
+  PUBLISH_TIMES_MAX: whole(5, 1, 48),
+  PUBLISH_TRIES: whole(5, 1, 50),
+  PUBLISH_RETRY_MINUTES: whole(5, 1, 1440),
+  PUBLISH_LATE_HOURS: whole(6, 1, 8760),
+  PUBLISH_CONFIRM_MINUTES: whole(30, 1, 1440),
+  PUBLISH_CONCURRENCY: whole(3, 1, 100),
+  PUBLISH_DRY_RUN: z.preprocess(blankIsMissing, z.enum(["true", "false"]).default("false")).transform((value) => value === "true"),
+  SIGN_IN_MINUTES: whole(15, 1, 1440),
+  BUFFER_CLIENT_ID: optional,
+  BUFFER_CLIENT_SECRET: optional,
+  META_APP_ID: optional,
+  META_APP_SECRET: optional,
+  META_CONFIG_ID: optional,
+  META_API_VERSION: withDefault("v27.0").pipe(z.string().regex(/^v\d+\.\d+$/)),
+  GOOGLE_CLIENT_ID: optional,
+  GOOGLE_CLIENT_SECRET: optional,
 });
 
 const between = (value: number, min: number, max: number) => value >= min && value <= max;
 
+/** One half of a pair is always a mistake. */
+const together = (a: unknown, b: unknown) => Boolean(a) === Boolean(b);
+
 const envSchema = envFields
+  .refine((env) => together(env.BUFFER_CLIENT_ID, env.BUFFER_CLIENT_SECRET), { path: ["BUFFER_CLIENT_SECRET"] })
+  .refine((env) => together(env.META_APP_ID, env.META_APP_SECRET), { path: ["META_APP_SECRET"] })
+  .refine((env) => together(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET), { path: ["GOOGLE_CLIENT_SECRET"] })
+  .refine((env) => env.PUBLISH_TIMES.length <= env.PUBLISH_TIMES_MAX, { path: ["PUBLISH_TIMES"] })
   .refine((env) => between(env.SOURCE_REFRESH_HOURS, env.SOURCE_REFRESH_HOURS_MIN, env.SOURCE_REFRESH_HOURS_MAX), {
     path: ["SOURCE_REFRESH_HOURS"],
   })

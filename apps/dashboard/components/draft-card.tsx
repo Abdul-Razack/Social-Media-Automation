@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Button, Field, Notice, TextArea } from "@/components/ui";
@@ -9,7 +10,8 @@ import type { Post } from "@/lib/server";
 
 const linkStyles = "py-2 text-sm underline underline-offset-4 disabled:opacity-60";
 
-export function DraftCard({ post }: { post: Post }) {
+/** `time` is when an approved post goes out or went out, ready to read. */
+export function DraftCard({ post, time }: { post: Post; time?: string }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState<"read" | "edit" | "rewrite">("read");
@@ -63,6 +65,14 @@ export function DraftCard({ post }: { post: Post }) {
         {post.writtenBy && <span className="sm:ml-auto">{post.writtenBy}</span>}
       </div>
 
+      {post.status === "approved" && (
+        <p className="text-sm">
+          {time ?? "Approved, and waiting for an account to post to."}{" "}
+          <Link href="/schedule" className="text-accent underline underline-offset-4">
+            See the schedule
+          </Link>
+        </p>
+      )}
       {isWriting && (
         <p role="status" className="animate-pulse text-muted motion-reduce:animate-none">
           Writing this draft. It usually takes less than a minute.
@@ -194,7 +204,11 @@ export function DraftCard({ post }: { post: Post }) {
       >
         <div className="grid gap-4">
           <p className="text-lg font-semibold">Delete this draft?</p>
-          <p className="text-sm text-muted">You can write about the same item again from the Sources page.</p>
+          <p className="text-sm text-muted">
+            {post.status === "approved"
+              ? "It won't go out. If it's already posted, it stays on the platform."
+              : "You can write about the same item again from the Sources page."}
+          </p>
           <div className="flex justify-end gap-2">
             <Button variant="quiet" onClick={() => dialog.current?.close()}>
               Keep it

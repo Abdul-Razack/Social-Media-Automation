@@ -8,9 +8,10 @@ import { startDraftJobs } from "../src/draft-jobs.ts";
 import { createDraftWriter, type DraftWriter } from "../src/draft-writer.ts";
 import { createPostStore, type PostStore } from "../src/posts.ts";
 import { createPreferenceStore } from "../src/preferences.ts";
+import { createSchedule } from "../src/schedule.ts";
 import type { SourceSetup } from "../src/source-settings.ts";
 import { createWriter } from "../src/writer.ts";
-import { startTestApp, TEST_LIMITS, type TestApp } from "./helpers.ts";
+import { startTestApp, TEST_LIMITS, TEST_PUBLISHING, type TestApp } from "./helpers.ts";
 
 const LONG = "The team planned the order of the moves before touching any server, and that saved the most time.";
 const article = (id: string, extra: Partial<SourceItem> = {}): SourceItem => ({
@@ -41,7 +42,7 @@ let bilal: { cookie: string; id: string };
 beforeAll(async () => {
   t = await startTestApp({ read });
   const preferences = createPreferenceStore(t.db, t.drafts.preferenceLimits);
-  store = createPostStore({ db: t.db, preferences, setup: t.drafts });
+  store = createPostStore({ db: t.db, preferences, setup: t.drafts, schedule: createSchedule({ db: t.db, limits: TEST_PUBLISHING }) });
   write = createDraftWriter({
     store, preferences, read, readTimeoutMs: TEST_LIMITS.readTimeoutMs, setup: t.drafts,
     writer: createWriter({

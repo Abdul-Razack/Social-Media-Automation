@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { TimeZoneSelect } from "@/components/time-zone";
 import { Button, Field, inputStyles, Notice } from "@/components/ui";
 import { useSubmit } from "@/components/use-submit";
 import { api } from "@/lib/api";
@@ -33,8 +34,6 @@ export function ReviewSettingsForm({
     setSaved(true);
     router.refresh();
   });
-  // A browser can report a zone under an older name than the list uses.
-  const zones = timeZones.includes(settings.timeZone) ? timeZones : [settings.timeZone, ...timeZones];
 
   return (
     <section aria-labelledby="weekly-heading" className="grid gap-4 rounded-lg border border-line bg-surface p-5">
@@ -68,18 +67,7 @@ export function ReviewSettingsForm({
             </select>
           </div>
           <Field id="time" label="Time" type="time" defaultValue={settings.time} required />
-          <div className="grid content-start gap-1.5">
-            <label htmlFor="timeZone" className="text-sm font-medium">
-              Time zone
-            </label>
-            <select id="timeZone" name="timeZone" defaultValue={settings.timeZone} className={inputStyles}>
-              {zones.map((zone) => (
-                <option key={zone} value={zone}>
-                  {zone.replaceAll("_", " ")}
-                </option>
-              ))}
-            </select>
-          </div>
+          <TimeZoneSelect value={settings.timeZone} timeZones={timeZones} />
           <Field id="posts" label="Posts each week" type="number" min={1} max={maxPosts} defaultValue={settings.posts} required />
         </div>
         <label className="flex items-center gap-2 text-sm font-medium">

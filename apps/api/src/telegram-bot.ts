@@ -4,10 +4,10 @@ import { composePost, PROBLEM_MESSAGES, type Problem } from "@social/content";
 import { and, eq, gte, schema, type Db } from "@social/db";
 import type { Media } from "@social/media";
 import { MAX_MESSAGE_LENGTH, TelegramError, type Button, type Message, type Telegram, type Update } from "@social/telegram";
-import { PostRequestError, toCard, type Decision, type PostStore } from "./posts.ts";
+import { PostRequestError, toCard, type Decision, type PostStore, type PublicPost } from "./posts.ts";
 import type { TelegramLinks } from "./telegram-links.ts";
 
-const { telegramMessages } = schema;
+const { telegramMessages, users } = schema;
 type Post = NonNullable<Awaited<ReturnType<PostStore["find"]>>>;
 type MessageKind = "post" | "long" | "edit" | "note";
 
@@ -125,6 +125,15 @@ export function createTelegramBot(options: {
     return done.length;
   }
 
+  async function approvedText(userId: string, publishAt: Date | null) {
+    if (!publishAt) return "Approved";
+    const [user] = await db.select({ timeZone: users.timeZone }).from(users).where(eq(users.id, userId));
+    const time = new Intl.DateTimeFormat("en-GB", {
+      weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: user?.timeZone ?? "UTC",
+    }).format(publishAt);
+    return `Approved. It goes out on ${time}.`;
+  }
+
   async function pressButton(press: NonNullable<Update["callback_query"]>) {
     const chat = press.message?.chat;
     const userId = chat?.type === "private" && press.from.id === chat.id ? await links.userOf(String(chat.id)) : null;
@@ -164,10 +173,16 @@ export function createTelegramBot(options: {
     }
 
     const decision: Decision = action === "yes" ? "approved" : action === "no" ? "skipped" : "reopen";
-    const { done } = await posts.decide(userId, decision, [{ id: post.id, version: post.version }]);
+    let done: PublicPost[];
+    try {
+      ({ done } = await posts.decide(userId, decision, [{ id: post.id, version: post.version }]));
+    } catch (error) {
+      if (!(error instanceof PostRequestError)) throw error;
+      return telegram.answerButton(press.id, error.message);
+    }
     const now = await posts.find(userId, post.id);
     if (now) await telegram.setButtons(chatId, press.message.message_id, buttonsFor(now));
-    const said = { approved: "Approved", skipped: "Skipped", reopen: "It's waiting for you again" }[decision];
+    const said = { approved: await approvedText(userId, done[0]?.publishAt ?? null), skipped: "Skipped", reopen: "It's waiting for you again" }[decision];
     return telegram.answerButton(press.id, done.length > 0 ? said : "That didn't work. Send /review to see the latest version.");
   }
 

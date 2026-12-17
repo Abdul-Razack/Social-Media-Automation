@@ -3,11 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDb, runMigrations, sql } from "@social/db";
+import type { Gateway } from "@social/platforms";
 import type { AiClients } from "@social/providers";
 import { createMedia } from "@social/media";
 import { createVault } from "@social/vault";
 import { buildApp } from "../src/app.ts";
 import type { DraftSetup } from "../src/draft-settings.ts";
+import type { PublishLimits } from "../src/publish-settings.ts";
 import type { ReviewLimits } from "../src/reviews.ts";
 import type { SourceLimits, SourceSetup } from "../src/source-settings.ts";
 
@@ -25,8 +27,13 @@ export const TEST_LIMITS: SourceLimits = {
 
 export const TEST_REVIEWS: ReviewLimits = { weekday: 0, time: "18:00", posts: 3, maxPosts: 5, waitMinutes: 30 };
 
+export const TEST_PUBLISHING: PublishLimits = {
+  weekdays: [1, 2, 3, 4, 5], times: ["09:00"], maxTimes: 3, tries: 3, retryMinutes: 5, lateHours: 6, confirmMinutes: 30,
+  signInMinutes: 15, dryRun: false,
+};
+
 export async function startTestApp(
-  options: { rateLimit?: boolean; aiClients?: AiClients; read?: SourceSetup["read"] } = {},
+  options: { rateLimit?: boolean; aiClients?: AiClients; read?: SourceSetup["read"]; gateways?: Gateway[] } = {},
 ) {
   // These tests empty the tables, so they must never run on a real database.
   if (!new URL(TEST_DATABASE_URL).pathname.endsWith("_test")) {
@@ -46,6 +53,8 @@ export async function startTestApp(
   };
   const queued: { id: string; userId: string }[] = [];
   const reviewChecks: number[] = [];
+  const publishChecks: number[] = [];
+  const publishing = { gateways: options.gateways ?? [], limits: TEST_PUBLISHING, appUrl: APP_URL };
   const emails: { to: string; subject: string; text: string }[] = [];
   const app = await buildApp({
     db,
@@ -62,6 +71,8 @@ export async function startTestApp(
     drafts,
     reviews: TEST_REVIEWS,
     checkReviews: async () => void reviewChecks.push(Date.now()),
+    publishing,
+    checkPublishing: async () => void publishChecks.push(Date.now()),
     telegram: { client: { getMe: async () => ({ id: 1, username: "test_bot" }) }, codeMinutes: 15 },
     queueDrafts: async (posts) => void queued.push(...posts),
     rateLimit: options.rateLimit ?? false,
@@ -104,6 +115,8 @@ export async function startTestApp(
     drafts,
     queued,
     reviewChecks,
+    publishChecks,
+    publishing,
     emails,
     call,
     signUp,

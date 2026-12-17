@@ -31,6 +31,8 @@ export function reviewRoutes(
     queueDrafts: (posts: { id: string; userId: string }[]) => Promise<void>;
     /** Lets the worker close a review at once when there's nothing left to write. */
     checkReviews: () => Promise<void>;
+    /** Moves planned posts after the user's time zone changed. */
+    replan: (userId: string) => Promise<void>;
   },
 ) {
   const { reviews, posts, limits, links, telegram } = options;
@@ -59,9 +61,11 @@ export function reviewRoutes(
     };
   });
 
-  app.put("/api/review/settings", async (request) => ({
-    settings: await reviews.saveSettings(request.user.id, settingsBody.parse(request.body)),
-  }));
+  app.put("/api/review/settings", async (request) => {
+    const settings = await reviews.saveSettings(request.user.id, settingsBody.parse(request.body));
+    if (settings.timeZone !== request.user.timeZone) await options.replan(request.user.id);
+    return { settings };
+  });
 
   app.post("/api/review/start", perUserLimit(5), async (request, reply) => {
     const { toWrite } = await reviews.start(request.user.id);

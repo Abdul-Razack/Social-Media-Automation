@@ -9,11 +9,17 @@ import { createDraftWriter } from "./draft-writer.ts";
 import { loadEnv } from "./env.ts";
 import { createMailer } from "./mailer.ts";
 import { startMaintenance } from "./maintenance.ts";
+import { createMediaLinks } from "./media-links.ts";
 import { allowSlowConnections } from "./network.ts";
+import { createAccountStore } from "./platform-accounts.ts";
 import { createPostStore } from "./posts.ts";
 import { createPreferenceStore } from "./preferences.ts";
+import { createPublishQueue, startPublishJobs } from "./publish-jobs.ts";
+import { createPublishSetup } from "./publish-settings.ts";
+import { createPublisher } from "./publisher.ts";
 import { createAnnouncer, createReviewQueue, startReviewJobs } from "./review-jobs.ts";
 import { createReviewStore, reviewLimits } from "./reviews.ts";
+import { createSchedule } from "./schedule.ts";
 import { startSourceJobs } from "./source-jobs.ts";
 import { createSourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
@@ -21,19 +27,22 @@ import { createTelegramBot, startTelegramPolling } from "./telegram-bot.ts";
 import { createTelegramLinks } from "./telegram-links.ts";
 import { createWriter } from "./writer.ts";
 
-// Runs timed jobs and slow work. Publishing joins these later.
+// Runs timed jobs and slow work.
 allowSlowConnections();
 const env = loadEnv();
 const { db, close } = createDb(env.DATABASE_URL);
 const sources = createSourceSetup(env);
 const drafts = createDraftSetup(env);
 const preferences = createPreferenceStore(db, drafts.preferenceLimits);
-const posts = createPostStore({ db, preferences, setup: drafts });
+const publishing = createPublishSetup(env);
+const schedule = createSchedule({ db, limits: publishing.limits });
+const posts = createPostStore({ db, preferences, setup: drafts, schedule });
 const vault = createVault({ masterKey: env.MASTER_KEY, previousKey: env.MASTER_KEY_PREVIOUS });
 
 const reviews = createReviewStore({ db, posts, limits: reviewLimits(env) });
 const reviewQueue = createReviewQueue(env.REDIS_URL);
 const draftQueue = createDraftQueue(env.REDIS_URL);
+const publishQueue = createPublishQueue(env.REDIS_URL);
 
 const telegram = env.TELEGRAM_BOT_TOKEN
   ? createTelegram({ token: env.TELEGRAM_BOT_TOKEN, apiUrl: env.TELEGRAM_API_URL })
@@ -101,14 +110,26 @@ const jobs: { stop: () => Promise<void> }[] = await Promise.all([
     redisUrl: env.REDIS_URL,
     queue: reviewQueue,
   }),
+  startPublishJobs({
+    schedule,
+    publisher: createPublisher({
+      db, vault, setup: publishing, media: drafts.media,
+      accounts: createAccountStore({ db, vault, setup: publishing }),
+      links: createMediaLinks(vault, env.APP_URL),
+    }),
+    redisUrl: env.REDIS_URL,
+    concurrency: env.PUBLISH_CONCURRENCY,
+    queue: publishQueue,
+  }),
 ]);
 if (telegram && bot) jobs.push(startTelegramPolling({ telegram, bot }));
+if (publishing.limits.dryRun) console.log("Test mode: nothing is really posted.");
 console.log("Worker is ready.");
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     await Promise.all(jobs.map((job) => job.stop()));
-    await Promise.all([reviewQueue.stop(), draftQueue.stop()]);
+    await Promise.all([reviewQueue.stop(), draftQueue.stop(), publishQueue.stop()]);
     await close();
     process.exit(0);
   });

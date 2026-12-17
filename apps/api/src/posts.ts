@@ -5,6 +5,7 @@ import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sch
 import type { Card } from "@social/media";
 import type { DraftSetup } from "./draft-settings.ts";
 import type { PreferenceStore } from "./preferences.ts";
+import type { Schedule } from "./schedule.ts";
 
 const { items, posts, sources } = schema;
 type Post = typeof posts.$inferSelect;
@@ -26,10 +27,11 @@ const toMaterial = (source: NonNullable<Post["source"]>): Material => ({
   publishedAt: source.publishedAt ? new Date(source.publishedAt) : null,
 });
 
-const toPublic = (post: Post) => ({
+export const toPublicPost = (post: Post) => ({
   id: post.id,
   status: post.status,
   version: post.version,
+  publishAt: post.publishAt,
   writing: post.writing,
   error: post.error,
   source: post.source && { title: post.source.title, url: post.source.url },
@@ -46,10 +48,15 @@ const toPublic = (post: Post) => ({
 });
 
 export type Decision = "approved" | "skipped" | "reopen";
-export type PublicPost = ReturnType<typeof toPublic>;
+export type PublicPost = ReturnType<typeof toPublicPost>;
 
 /** Every function a user can reach needs their ID, so no query can run without an owner. */
-export function createPostStore(options: { db: Db; preferences: PreferenceStore; setup: DraftSetup }) {
+export function createPostStore(options: {
+  db: Db;
+  preferences: PreferenceStore;
+  setup: DraftSetup;
+  schedule: Pick<Schedule, "plan" | "release" | "checkIdle">;
+}) {
   const { db, setup } = options;
   const owned = (userId: string, id: string) => and(eq(posts.id, id), eq(posts.userId, userId));
 
@@ -131,7 +138,7 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
         .from(items)
         .where(usable(userId));
       return {
-        posts: rows.slice(0, pageSize).map(toPublic),
+        posts: rows.slice(0, pageSize).map(toPublicPost),
         hasMore: rows.length > pageSize,
         unusedItems: free!.total,
       };
@@ -159,7 +166,7 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
           .insert(posts)
           .values(picked.map((itemId) => ({ userId, itemId, autoPicked: true, reviewId: input.reviewId })))
           .returning();
-        return rows.map(toPublic);
+        return rows.map(toPublicPost);
       });
     },
 
@@ -176,7 +183,7 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
         if (item.blocked) throw new PostRequestError("You blocked this item. Unblock it first.");
         await checkRoom(tx, userId, 1);
         const [row] = await tx.insert(posts).values({ userId, itemId, autoPicked: false }).returning();
-        return toPublic(row!);
+        return toPublicPost(row!);
       });
     },
 
@@ -201,7 +208,7 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
           .set({ hook: text.hook, body: text.body, card: { ...post.card, text: text.cardText }, problems, version: post.version + 1, error: null })
           .where(owned(userId, id))
           .returning();
-        return toPublic(row!);
+        return toPublicPost(row!);
       });
     },
 
@@ -215,7 +222,7 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
           .set({ writing: "writing", note, error: null, tellTelegram })
           .where(owned(userId, id))
           .returning();
-        return toPublic(row!);
+        return toPublicPost(row!);
       });
     },
 
@@ -225,7 +232,9 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
      */
     async decide(userId: string, decision: Decision, seen: { id: string; version: number }[]) {
       return db.transaction(async (tx) => {
-        const done: PublicPost[] = [];
+        // Always the user first and then their posts, so this can't get stuck with the worker.
+        await lockUser(tx, userId);
+        const done: string[] = [];
         let changed = 0;
         // In a fixed order, so two requests can't wait for each other.
         for (const { id, version } of [...seen].sort((a, b) => a.id.localeCompare(b.id))) {
@@ -234,22 +243,26 @@ export function createPostStore(options: { db: Db; preferences: PreferenceStore;
             changed++;
             continue;
           }
-          const [row] = await tx
+          if (post.status === "approved" && decision !== "approved") await options.schedule.release(tx, id);
+          await tx
             .update(posts)
             .set({
               status: decision === "reopen" ? (post.reviewId ? "awaiting_approval" : "draft") : decision,
               approvedAt: decision === "approved" ? (post.approvedAt ?? new Date()) : null,
             })
-            .where(owned(userId, id))
-            .returning();
-          done.push(toPublic(row!));
+            .where(owned(userId, id));
+          done.push(id);
         }
-        return { done, changed };
+        if (decision === "approved" && done.length > 0) await options.schedule.plan(tx, userId);
+        const rows = done.length > 0 ? await tx.select().from(posts).where(inArray(posts.id, done)) : [];
+        return { done: rows.map(toPublicPost), changed };
       });
     },
 
     async remove(userId: string, id: string) {
       return db.transaction(async (tx) => {
+        await lockUser(tx, userId);
+        await options.schedule.checkIdle(tx, userId, id);
         const [removed] = await tx.delete(posts).where(owned(userId, id)).returning();
         if (!removed) return false;
         // Nothing was written from this item, so it can be picked again.

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DraftCard } from "@/components/draft-card";
-import { getConnections, getPosts, getSources, type PostStatus } from "@/lib/server";
+import { getConnections, getPosts, getSources, requireUser, type PostStatus } from "@/lib/server";
 import { WriteDrafts } from "./write-drafts";
 
 const tabs: { status: PostStatus; label: string; empty: string }[] = [
@@ -23,18 +23,22 @@ export default async function DraftsPage({
   const tab = tabs.find(({ status }) => status === query.show) ?? tabs[0]!;
   const pageLink = (to: number) =>
     `/drafts?${new URLSearchParams({ ...(tab !== tabs[0] && { show: tab.status }), page: String(to) })}`;
-  const [{ posts, hasMore, unusedItems, maxBatch }, { sources }, connections] = await Promise.all([
+  const [user, { posts, hasMore, unusedItems, maxBatch }, { sources }, connections] = await Promise.all([
+    requireUser(),
     getPosts({ page, status: tab.status }),
     getSources(),
     getConnections(),
   ]);
+
+  const timeOf = (publishAt: string) =>
+    new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short", timeZone: user.timeZone }).format(new Date(publishAt));
 
   return (
     <>
       <div className="grid gap-1">
         <h1 className="text-2xl font-semibold">Drafts</h1>
         <p className="max-w-prose text-muted">
-          Each draft comes with a quote card and a short video. Approved posts wait here until publishing is ready.
+          Each draft comes with a quote card and a short video. Approved posts go out at the times on your Schedule page.
         </p>
       </div>
       <WriteDrafts sources={sources} unusedItems={unusedItems} maxBatch={maxBatch} hasKey={connections.length > 0} />
@@ -57,7 +61,7 @@ export default async function DraftsPage({
         <ul className="grid grid-cols-1 gap-5">
           {posts.map((post) => (
             // A finished draft starts fresh, so old text never stays in the form.
-            <DraftCard key={`${post.id}:${post.updatedAt}`} post={post} />
+            <DraftCard key={`${post.id}:${post.updatedAt}`} post={post} time={post.publishAt ? timeOf(post.publishAt) : undefined} />
           ))}
         </ul>
       )}

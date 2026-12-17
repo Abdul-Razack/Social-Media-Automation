@@ -20,7 +20,7 @@ const publicColumns = {
   createdAt: connections.createdAt,
 };
 
-const secretContext = (userId: string, connectionId: string) => `${userId}:${connectionId}`;
+export const secretContext = (userId: string, connectionId: string) => `${userId}:${connectionId}`;
 
 const withMessage = <T extends { lastError: string | null; model: string | null; provider: string }>({
   lastError,
@@ -48,7 +48,8 @@ function healthAfter(error: AiErrorKind | null) {
 /** Every function needs the user's ID, so no query can run without an owner. */
 export function createConnectionStore(db: Db, vault: Vault) {
   const owned = (userId: string, id: string) =>
-    and(eq(connections.id, id), eq(connections.userId, userId));
+    // Accounts to post to are kept in the same table, but have nothing to do with AI.
+    and(eq(connections.id, id), eq(connections.userId, userId), eq(connections.type, "ai"));
 
   /** Locks the user's row, so two changes to the order can't mix. */
   const lockOrder = (tx: Pick<Db, "execute">, userId: string) =>
@@ -64,7 +65,7 @@ export function createConnectionStore(db: Db, vault: Vault) {
           aiRoutes,
           and(eq(aiRoutes.connectionId, connections.id), eq(aiRoutes.task, TASK)),
         )
-        .where(eq(connections.userId, userId))
+        .where(and(eq(connections.userId, userId), eq(connections.type, "ai")))
         .orderBy(asc(aiRoutes.position), asc(connections.createdAt));
       return rows.map(withMessage);
     },

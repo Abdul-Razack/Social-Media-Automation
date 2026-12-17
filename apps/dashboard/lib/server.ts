@@ -1,4 +1,5 @@
 import type { PreferenceLimits, Preferences } from "@social/content/preferences";
+import type { Format, GatewayId, Privacy } from "@social/platforms/catalog";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -77,10 +78,56 @@ export interface ReviewSettings {
   nextAt: string | null;
 }
 
+export interface GatewayStatus {
+  id: GatewayId;
+  canSignIn: boolean;
+  acceptsKey: boolean;
+}
+
+export interface SocialAccount {
+  id: string;
+  platform: string;
+  name: string;
+  /** Approved posts go here. */
+  active: boolean;
+  format: Format;
+  formats: Format[];
+  privacy: Privacy;
+}
+
+export interface AccountConnection {
+  id: string;
+  gateway: string;
+  label: string;
+  secretHint: string;
+  problem: string | null;
+  accounts: SocialAccount[];
+}
+
+export interface PostingSettings {
+  weekdays: number[];
+  times: string[];
+  paused: boolean;
+  timeZone: string;
+}
+
+/** One post going to one account. */
+export interface Target {
+  id: string;
+  platform: string;
+  accountName: string;
+  status: "scheduled" | "publishing" | "published" | "failed";
+  url: string | null;
+  error: string | null;
+  nextTryAt: string;
+  wasTest: boolean;
+}
+
 export interface Post {
   id: string;
   status: PostStatus;
   version: number;
+  publishAt: string | null;
   writing: "writing" | "ready" | "failed";
   error: string | null;
   source: { title: string; url: string } | null;
@@ -144,6 +191,23 @@ export async function getReview() {
     maxPosts: number;
     telegram: { available: boolean; linkedTo: string | null };
   }>("/api/review");
+  return data ?? redirect("/login");
+}
+
+export async function getAccounts() {
+  const data = await read<{ gateways: GatewayStatus[]; connections: AccountConnection[] }>("/api/accounts");
+  return data ?? redirect("/login");
+}
+
+export async function getSchedule() {
+  const data = await read<{
+    settings: PostingSettings;
+    maxTimes: number;
+    dryRun: boolean;
+    accounts: SocialAccount[];
+    upcoming: Post[];
+    past: { post: Post; targets: Target[] }[];
+  }>("/api/schedule");
   return data ?? redirect("/login");
 }
 

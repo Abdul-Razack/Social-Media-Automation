@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   poweredByHeader: false,
-  transpilePackages: ["@social/content", "@social/providers", "@social/sources"],
+  transpilePackages: ["@social/content", "@social/platforms", "@social/providers", "@social/sources"],
   turbopack: { root: path.join(import.meta.dirname, "../..") },
   // The browser only talks to this site. Login cookies stay on one address.
   async rewrites() {

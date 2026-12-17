@@ -11,6 +11,7 @@ export async function cleanUpExpired(db: Db, now = new Date()) {
     .where(lt(schema.verifications.expiresAt, now))
     .returning({ id: schema.verifications.id });
   await db.delete(schema.telegramCodes).where(lt(schema.telegramCodes.expiresAt, now));
+  await db.delete(schema.signIns).where(lt(schema.signIns.expiresAt, now));
   // Buttons this old are no longer useful.
   const old = new Date(now.getTime() - 90 * 86_400_000);
   await db.delete(schema.telegramMessages).where(lt(schema.telegramMessages.createdAt, old));

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@social/content": "workspace:*",
+    "@social/platforms": "workspace:*",
     "@social/providers": "workspace:*",
     "@social/sources": "workspace:*",
     "next": "^16.5.2",

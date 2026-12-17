@@ -2,7 +2,7 @@
 
 Turns a user's work and the topics they follow into social media posts. The full plan is in [docs/KT.md](docs/KT.md).
 
-**Status:** steps 1 to 5 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Every week it prepares posts for approval, in the dashboard or in Telegram. Topic search and publishing are not built yet.
+**Status:** steps 1 to 6 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Every week it prepares posts for approval, in the dashboard or in Telegram. Approved posts then go out by themselves to LinkedIn (through Buffer), Facebook Pages, Instagram and YouTube. Topic search and the 30-day planner are not built yet.
 
 ## Run it
 
@@ -37,6 +37,7 @@ pnpm typecheck
 | `packages/content` | Writing style, prompts and checks |
 | `packages/db` | Tables and migrations |
 | `packages/media` | Quote cards and videos |
+| `packages/platforms` | Buffer, Meta and Google, one file each |
 | `packages/providers` | AI providers, one file each |
 | `packages/sources` | Source readers, one file each |
 | `packages/telegram` | Telegram messages and buttons |
@@ -78,6 +79,34 @@ At the day and time a user picks, the worker gathers posts: ones still waiting, 
 - Approved posts are locked. Undo the approval to change one.
 
 **To turn on Telegram:** open @BotFather in Telegram, send `/newbot`, and follow the steps. Put the token in `.env` as `TELEGRAM_BOT_TOKEN`, then restart the app. One bot serves every user, and each user links their own chat from the Review page. It needs no public address. Run only one worker at a time, because Telegram gives each message to one reader.
+
+## Publishing
+
+1. Approving a post gives it the user's next free time. They pick the days and times on the Schedule page, and can move one post or send it now.
+2. When that time comes, the worker makes one "target" for each account that's switched on, and sends it. One account can fail while another works.
+3. Temporary problems are tried again, with longer and longer waits. Refusals stop at once and show why, with a "Try again" button.
+
+**A post never goes out twice.** Progress is saved after every step. If an answer gets lost, the next try first looks on the platform for the post, and only sends it if it isn't there. Any new platform must do the same: see `once.ts`.
+
+**Try it safely first.** With `PUBLISH_DRY_RUN=true`, everything runs except the posting itself. For YouTube, a user can also choose Private or Unlisted.
+
+### Connect the platforms
+
+Each platform needs an app that you create once for the whole product. Put its ID and secret in `.env`, then restart. Until then, the Connections page says "Not set up on this server yet". The callback address is `APP_URL` followed by the path below, and it must match exactly.
+
+| Platform | Where to create the app | Callback path | Settings |
+|---|---|---|---|
+| LinkedIn | Buffer, [Settings > API](https://publish.buffer.com/settings/api) > App Clients. Choose a private client | `/api/gateways/buffer/callback` | `BUFFER_CLIENT_ID`, `BUFFER_CLIENT_SECRET` |
+| Facebook, Instagram | [Meta app dashboard](https://developers.facebook.com/apps), with Facebook Login and the Instagram API | `/api/gateways/meta/callback` | `META_APP_ID`, `META_APP_SECRET`, and `META_CONFIG_ID` for Facebook Login for Business |
+| YouTube | [Google Cloud console](https://console.cloud.google.com/apis/credentials), a web application client, with YouTube Data API v3 switched on | `/api/gateways/google/callback` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+
+- **Buffer** only accepts HTTPS callbacks, even on localhost. To try LinkedIn before you have a web address, leave its settings empty and paste your own Buffer key on the Connections page. Buffer says keys are for your own account only, so set up the app before other people join.
+- **Meta:** while the app is in Development mode, only people with a role on it can connect, and only they can see the posts. Other users need App Review and Business Verification. With Facebook Login for Business, choose the "User access token" type.
+- **Instagram** needs a business or creator account linked to a Facebook Page. It fetches images from a public address, so image cards only work once `APP_URL` is a real HTTPS website. Until then it posts the video as a Reel.
+- **Google:** while the app's status is "Testing", users have to connect again every 7 days. Publish the app to stop that. Google may ask to verify it first.
+- All YouTube uploads share one limit of 100 a day for the whole product.
+
+To add a platform, write one file like `google.ts`, then add it to `catalog.ts`, `index.ts` and `apps/api/src/publish-settings.ts`.
 
 ## Master key
 

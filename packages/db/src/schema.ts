@@ -117,6 +117,8 @@ export const connections = pgTable(
     userId: ownerId(),
     type: connectionType("type").notNull(),
     provider: text("provider").notNull(),
+    /** Who this is on the other side, so connecting again updates it. Empty for AI keys. */
+    externalId: text("external_id"),
     label: text("label").notNull(),
     /** The AI model the user chose. Empty means the provider's starting model. */
     model: text("model"),
@@ -134,8 +136,55 @@ export const connections = pgTable(
   (t) => [
     index("connections_user_id_idx").on(t.userId),
     unique("connections_id_user_id_key").on(t.id, t.userId),
+    // Empty values never clash, so a user can still have several AI keys.
+    unique("connections_user_id_provider_external_id_key").on(t.userId, t.provider, t.externalId),
   ],
 );
+
+export interface AccountOptions {
+  format: "image" | "video";
+  /** YouTube only. */
+  privacy: "public" | "unlisted" | "private";
+}
+
+/** A place posts can go to, such as one Facebook Page. The platform is text, so a new one needs no migration. */
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey(),
+    userId: ownerId(),
+    connectionId: uuid("connection_id").notNull(),
+    platform: text("platform").notNull(),
+    externalId: text("external_id").notNull(),
+    name: text("name").notNull(),
+    /** Only for platforms that give each account its own key. */
+    encryptedToken: text("encrypted_token"),
+    details: jsonb("details").$type<Record<string, string>>().notNull().default({}),
+    options: jsonb("options").$type<AccountOptions>().notNull(),
+    /** Approved posts go to every account that's switched on. */
+    active: boolean("active").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("accounts_user_id_platform_external_id_key").on(t.userId, t.platform, t.externalId),
+    index("accounts_connection_id_idx").on(t.connectionId),
+    // Covers both columns, so an account can never use another user's connection.
+    foreignKey({
+      columns: [t.connectionId, t.userId],
+      foreignColumns: [connections.id, connections.userId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** A sign-in that was started but not finished. Single use. Only a hash of its code is kept. */
+export const signIns = pgTable("sign_ins", {
+  stateHash: text("state_hash").primaryKey(),
+  userId: ownerId(),
+  gateway: text("gateway").notNull(),
+  encryptedVerifier: text("encrypted_verifier").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
 
 export const aiTask = pgEnum("ai_task", ["write"]);
 
@@ -309,6 +358,10 @@ export const posts = pgTable(
     /** Goes up each time the text or card changes, so nobody approves a version they haven't seen. */
     version: integer("version").notNull().default(1),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
+    /** When an approved post goes out. Empty until there's an account to post to. */
+    publishAt: timestamp("publish_at", { withTimezone: true }),
+    /** The user picked this time, so a change to the usual times leaves it alone. */
+    timeChosen: boolean("time_chosen").notNull().default(false),
     reviewId: uuid("review_id").references(() => reviews.id, { onDelete: "set null" }),
     /** A rewrite was asked for in Telegram, so the new version goes there. */
     tellTelegram: boolean("tell_telegram").notNull().default(false),
@@ -332,6 +385,56 @@ export const posts = pgTable(
     index("posts_user_id_created_at_idx").on(t.userId, t.createdAt),
     index("posts_review_id_idx").on(t.reviewId),
     index("posts_writing_idx").on(t.createdAt).where(sql`${t.writing} = 'writing'`),
+    index("posts_publish_at_idx").on(t.publishAt).where(sql`${t.status} = 'approved'`),
+  ],
+);
+
+/** The days and times a user wants posts to go out. */
+export const postingSettings = pgTable("posting_settings", {
+  userId: ownerId().primaryKey(),
+  /** 0 is Sunday. */
+  weekdays: jsonb("weekdays").$type<number[]>().notNull(),
+  /** Local times, such as 09:00, in the user's time zone. */
+  times: jsonb("times").$type<string[]>().notNull(),
+  paused: boolean("paused").notNull(),
+  updatedAt: updatedAt(),
+});
+
+export const targetStatus = pgEnum("target_status", ["scheduled", "publishing", "published", "failed"]);
+
+/** One post going to one account. Created when its time comes, so one can fail while another works. */
+export const postTargets = pgTable(
+  "post_targets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+    /** Empty once the account is disconnected. The history stays. */
+    accountId: uuid("account_id").references(() => accounts.id, { onDelete: "set null" }),
+    platform: text("platform").notNull(),
+    accountExternalId: text("account_external_id").notNull(),
+    accountName: text("account_name").notNull(),
+    status: targetStatus("status").notNull().default("scheduled"),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    /** When to work on it next. Also keeps two workers from taking the same one. */
+    nextTryAt: timestamp("next_try_at", { withTimezone: true }).notNull(),
+    failures: integer("failures").notNull().default(0),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    /** Since when the platform has been working on it. */
+    waitingSince: timestamp("waiting_since", { withTimezone: true }),
+    /** How far it has come. Encrypted, because an upload address works like a key. */
+    encryptedProgress: text("encrypted_progress"),
+    externalId: text("external_id"),
+    url: text("url"),
+    error: text("error"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("post_targets_post_id_platform_account_key").on(t.postId, t.platform, t.accountExternalId),
+    index("post_targets_user_id_due_at_idx").on(t.userId, t.dueAt),
+    index("post_targets_next_try_at_idx").on(t.nextTryAt).where(sql`${t.status} in ('scheduled', 'publishing')`),
   ],
 );
 

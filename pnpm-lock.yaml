@@ -196,6 +196,9 @@ importers:
       '@social/media':
         specifier: workspace:*
         version: link:../../packages/media
+      '@social/platforms':
+        specifier: workspace:*
+        version: link:../../packages/platforms
       '@social/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -239,6 +242,9 @@ importers:
       '@social/content':
         specifier: workspace:*
         version: link:../../packages/content
+      '@social/platforms':
+        specifier: workspace:*
+        version: link:../../packages/platforms
       '@social/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -298,6 +304,8 @@ importers:
       sharp:
         specifier: ^0.35.6
         version: 0.35.6(@types/node@22.20.8)
+
+  packages/platforms: {}
 
   packages/providers: {}
 
