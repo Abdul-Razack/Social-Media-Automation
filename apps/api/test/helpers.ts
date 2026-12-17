@@ -45,6 +45,7 @@ export async function startTestApp(
     media: createMedia({ folder: mediaFolder, ffmpegPath: "ffmpeg", seconds: 1, font: "Sans" }),
   };
   const queued: { id: string; userId: string }[] = [];
+  const reviewChecks: number[] = [];
   const emails: { to: string; subject: string; text: string }[] = [];
   const app = await buildApp({
     db,
@@ -60,6 +61,7 @@ export async function startTestApp(
     },
     drafts,
     reviews: TEST_REVIEWS,
+    checkReviews: async () => void reviewChecks.push(Date.now()),
     telegram: { client: { getMe: async () => ({ id: 1, username: "test_bot" }) }, codeMinutes: 15 },
     queueDrafts: async (posts) => void queued.push(...posts),
     rateLimit: options.rateLimit ?? false,
@@ -101,6 +103,7 @@ export async function startTestApp(
     vault,
     drafts,
     queued,
+    reviewChecks,
     emails,
     call,
     signUp,

@@ -29,6 +29,8 @@ export function reviewRoutes(
     /** Null when no bot is set up. */
     telegram: Pick<Telegram, "getMe"> | null;
     queueDrafts: (posts: { id: string; userId: string }[]) => Promise<void>;
+    /** Lets the worker close a review at once when there's nothing left to write. */
+    checkReviews: () => Promise<void>;
   },
 ) {
   const { reviews, posts, limits, links, telegram } = options;
@@ -64,7 +66,9 @@ export function reviewRoutes(
   app.post("/api/review/start", perUserLimit(5), async (request, reply) => {
     const { toWrite } = await reviews.start(request.user.id);
     // If the queue is down, the worker still finds them within a minute.
-    await options.queueDrafts(toWrite).catch((error) => request.log.error({ err: error }, "Could not queue drafts"));
+    await Promise.all([options.queueDrafts(toWrite), options.checkReviews()]).catch((error) =>
+      request.log.error({ err: error }, "Could not tell the worker about a review"),
+    );
     return reply.status(201).send({ latest: await reviews.latest(request.user.id) });
   });
 

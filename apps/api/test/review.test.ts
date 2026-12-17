@@ -193,6 +193,7 @@ describe("preparing a review", () => {
     const failed = await addPost({ writing: "failed", body: "" });
     expect((await call("POST", "/api/review/start")).json().latest).toMatchObject({ status: "preparing", problem: null });
     expect(t.queued).toHaveLength(1);
+    expect(t.reviewChecks).toHaveLength(1);
     expect((await call("POST", "/api/review/start")).status).toBe(409);
 
     expect(await reviews.finishReady()).toEqual([]);

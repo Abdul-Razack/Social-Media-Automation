@@ -47,6 +47,7 @@ export interface AppOptions {
   sources: SourceSetup;
   drafts: DraftSetup;
   reviews: ReviewLimits;
+  checkReviews: () => Promise<void>;
   telegram: { client: Pick<Telegram, "getMe"> | null; codeMinutes: number };
   /** Tells the worker there are drafts to write. */
   queueDrafts: (posts: { id: string; userId: string }[]) => Promise<void>;
@@ -132,6 +133,7 @@ export async function buildApp(options: AppOptions) {
       limits: options.reviews,
       links: createTelegramLinks(options.db, options.telegram.codeMinutes),
       telegram: options.telegram.client,
+      checkReviews: options.checkReviews,
       queueDrafts: options.queueDrafts,
     });
     postRoutes(secured, {
