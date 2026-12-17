@@ -3,12 +3,23 @@ import { createDb, runMigrations, sql } from "@social/db";
 import type { AiClients } from "@social/providers";
 import { createVault } from "@social/vault";
 import { buildApp } from "../src/app.ts";
+import type { SourceLimits, SourceSetup } from "../src/source-settings.ts";
 
 export const APP_URL = "http://localhost:3000";
 const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? "postgres://social:social@127.0.0.1:5433/social_automation_test";
 
-export async function startTestApp(options: { rateLimit?: boolean; aiClients?: AiClients } = {}) {
+export const TEST_LIMITS: SourceLimits = {
+  maxSources: 3,
+  refreshHours: { default: 24, min: 1, max: 168 },
+  maxAgeDays: { default: 90, min: 1, max: 365 },
+  retryMinutes: 60,
+  readTimeoutMs: 5000,
+};
+
+export async function startTestApp(
+  options: { rateLimit?: boolean; aiClients?: AiClients; read?: SourceSetup["read"] } = {},
+) {
   // These tests empty the tables, so they must never run on a real database.
   if (!new URL(TEST_DATABASE_URL).pathname.endsWith("_test")) {
     throw new Error("The test database name must end in _test");
@@ -27,11 +38,15 @@ export async function startTestApp(options: { rateLimit?: boolean; aiClients?: A
     sessionSecret: randomBytes(32).toString("base64"),
     // No test may reach a real provider.
     aiClients: options.aiClients ?? {},
+    sources: {
+      read: options.read ?? (() => Promise.reject(new Error("This test has no sources."))),
+      limits: TEST_LIMITS,
+    },
     rateLimit: options.rateLimit ?? false,
   });
 
   async function call(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     url: string,
     options: { body?: object; cookie?: string; origin?: string | null } = {},
   ) {

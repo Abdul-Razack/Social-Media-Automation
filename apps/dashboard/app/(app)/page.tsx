@@ -1,15 +1,14 @@
 import Link from "next/link";
-import { getConnections, requireUser } from "@/lib/server";
+import { getConnections, getSources, requireUser } from "@/lib/server";
 
 const upcoming = [
-  "Add GitHub repos and internet sources",
   "Set your writing style",
   "Review a week of drafts",
   "Connect LinkedIn, Instagram, Facebook and YouTube",
 ];
 
 export default async function OverviewPage() {
-  const [user, connections] = await Promise.all([requireUser(), getConnections()]);
+  const [user, connections, { sources }] = await Promise.all([requireUser(), getConnections(), getSources()]);
   const working = connections.filter((connection) => connection.status === "working").length;
   const keyStatus =
     connections.length === 0
@@ -20,6 +19,25 @@ export default async function OverviewPage() {
           ? "Working. Add a second key as a backup"
           : "Working, with a backup";
 
+  const itemCount = sources.reduce((total, source) => total + source.itemCount, 0);
+  const steps = [
+    {
+      title: "Add your AI key",
+      status: keyStatus,
+      href: "/connections",
+      action: connections.length > 0 ? "View connections" : "Add a key",
+    },
+    {
+      title: "Add your sources",
+      status:
+        sources.length === 0
+          ? "GitHub repos, blogs and web pages to post about"
+          : `${sources.length} added, with ${itemCount} ${itemCount === 1 ? "item" : "items"} to post about`,
+      href: "/sources",
+      action: sources.length > 0 ? "View sources" : "Add a source",
+    },
+  ];
+
   return (
     <>
       <div className="grid gap-1">
@@ -27,13 +45,15 @@ export default async function OverviewPage() {
         <p className="text-muted">Get set up, and your posts will start here.</p>
       </div>
       <ol className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4">
-          <span className="font-medium">Add your AI key</span>
-          <span className="text-sm text-muted">{keyStatus}</span>
-          <Link href="/connections" className="ml-auto text-sm text-accent underline underline-offset-4">
-            {connections.length > 0 ? "View connections" : "Add a key"}
-          </Link>
-        </li>
+        {steps.map(({ title, status, href, action }) => (
+          <li key={href} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4">
+            <span className="font-medium">{title}</span>
+            <span className="text-sm text-muted">{status}</span>
+            <Link href={href} className="ml-auto text-sm text-accent underline underline-offset-4">
+              {action}
+            </Link>
+          </li>
+        ))}
         {upcoming.map((step) => (
           <li key={step} className="flex flex-wrap items-center gap-x-4 px-4 py-4 text-muted">
             <span>{step}</span>

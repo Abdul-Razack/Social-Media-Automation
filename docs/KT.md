@@ -103,7 +103,7 @@ Every source returns the same shape: title, text, links, date, source, and a pri
 ### GitHub
 
 - Reads commits, pull requests, releases and README files, grouped by project and theme.
-- **Public repos** can be used normally.
+- **Public repos** can be used normally. The user pastes the repo link, and can keep only one person's work.
 - **Private repos** are off by default. If a user turns one on, names, client details and secrets are removed before drafting, and the draft is marked so the user checks it closely. The user is responsible for having permission to post about that work.
 - **Blocked** items are never used.
 
@@ -122,7 +122,8 @@ Rules for internet content:
 - Every fact and number in the draft must appear in the source text.
 - Do not reuse images from the web.
 - Respect each site's terms and robots.txt. Do not bypass paywalls or logins. Never use LinkedIn pages as a source.
-- Skip old articles and repeats of the same story.
+- Skip old articles and repeats. Today a repeat means the same link. Spotting the same story on two sites comes with drafting.
+- Some feeds, such as Hacker News, only carry a title and a link. Drafting must read the full article first, and skip the item if it can't.
 - Treat fetched text as untrusted. Instructions hidden in a page must never control the AI or the system.
 
 ### Mixing sources
@@ -286,7 +287,7 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 
 ## 11. Build plan
 
-**Progress:** steps 1 and 2 are built. Step 2 still needs a check with two real keys.
+**Progress:** steps 1 to 3 are built, except topic search, which needs a search provider to be chosen. Step 2 still needs a check with two real keys.
 
 Finish each step on real data before starting the next. The first KT's week estimates are removed because the scope has changed. Estimate again once step 1 is planned in detail.
 

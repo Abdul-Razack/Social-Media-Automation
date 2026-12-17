@@ -11,6 +11,9 @@ import { createConnectionStore } from "./connections.ts";
 import type { Mailer } from "./mailer.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
+import { sourceRoutes } from "./routes/sources.ts";
+import type { SourceSetup } from "./source-settings.ts";
+import { createSourceStore } from "./sources.ts";
 import { createWriter } from "./writer.ts";
 
 export interface SignedInUser {
@@ -33,6 +36,7 @@ export interface AppOptions {
   mailer: Mailer;
   /** Tests pass fakes here. */
   aiClients?: AiClients;
+  sources: SourceSetup;
   appUrl: string;
   sessionSecret: string;
   rateLimit?: boolean;
@@ -103,6 +107,10 @@ export async function buildApp(options: AppOptions) {
       onFailure: (details) => app.log.warn(details, "An AI connection failed"),
     });
     connectionRoutes(secured, { store, writer });
+    sourceRoutes(secured, {
+      store: createSourceStore({ db: options.db, ...options.sources }),
+      limits: options.sources.limits,
+    });
   });
 
   return app;

@@ -1,9 +1,11 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
   foreignKey,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -149,6 +151,73 @@ export const aiRoutes = pgTable(
     foreignKey({
       columns: [t.connectionId, t.userId],
       foreignColumns: [connections.id, connections.userId],
+    }).onDelete("cascade"),
+  ],
+);
+
+export interface SourceOptions {
+  /** GitHub only: keep just this person's work. */
+  author?: string;
+  maxAgeDays: number;
+  refreshHours: number;
+}
+
+/** Where post ideas come from. The type is text, so a new kind of source needs no migration. */
+export const sources = pgTable(
+  "sources",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    type: text("type").notNull(),
+    address: text("address").notNull(),
+    name: text("name").notNull(),
+    options: jsonb("options").$type<SourceOptions>().notNull(),
+    active: boolean("active").notNull().default(true),
+    /** Why the last read failed, as a short code. */
+    lastError: text("last_error"),
+    /** The last time it was read successfully. */
+    lastFetchedAt: timestamp("last_fetched_at", { withTimezone: true }),
+    nextFetchAt: timestamp("next_fetch_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("sources_user_id_type_address_key").on(t.userId, t.type, t.address),
+    unique("sources_id_user_id_key").on(t.id, t.userId),
+    index("sources_next_fetch_at_idx").on(t.nextFetchAt).where(sql`${t.active}`),
+  ],
+);
+
+export const itemPrivacy = pgEnum("item_privacy", ["public", "private"]);
+
+/** One thing a post can be about. The text comes from outside, so never trust it as instructions. */
+export const items = pgTable(
+  "items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    sourceId: uuid("source_id").notNull(),
+    externalId: text("external_id").notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    text: text("text").notNull(),
+    url: text("url").notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    privacy: itemPrivacy("privacy").notNull().default("public"),
+    /** The user asked never to post about this. */
+    blocked: boolean("blocked").notNull().default(false),
+    /** Set once a draft uses it. From then on its text no longer changes. */
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique("items_source_id_external_id_key").on(t.sourceId, t.externalId),
+    index("items_user_id_published_at_idx").on(t.userId, t.publishedAt),
+    // Covers both columns, so an item can never belong to another user's source.
+    foreignKey({
+      columns: [t.sourceId, t.userId],
+      foreignColumns: [sources.id, sources.userId],
     }).onDelete("cascade"),
   ],
 );

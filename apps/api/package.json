@@ -17,6 +17,7 @@
     "@fastify/rate-limit": "^11.3.0",
     "@social/db": "workspace:*",
     "@social/providers": "workspace:*",
+    "@social/sources": "workspace:*",
     "@social/vault": "workspace:*",
     "better-auth": "^1.7.30",
     "bullmq": "^6.7.15",

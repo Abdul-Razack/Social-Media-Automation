@@ -2,7 +2,13 @@ import { z } from "zod";
 
 const blankIsMissing = (value: unknown) => (value === "" ? undefined : value);
 
-const envSchema = z.object({
+/** A whole number with a default, so an older .env keeps working. */
+const whole = (fallback: number, min: number, max: number) =>
+  z.preprocess(blankIsMissing, z.coerce.number().int().min(min).max(max).default(fallback));
+
+const withDefault = (fallback: string) => z.preprocess(blankIsMissing, z.string().default(fallback));
+
+const envFields = z.object({
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
   MASTER_KEY: z.string().min(1),
@@ -13,7 +19,36 @@ const envSchema = z.object({
   API_HOST: z.string().default("127.0.0.1"),
   SMTP_URL: z.string().min(1),
   MAIL_FROM: z.string().min(1),
+
+  // Sources. Each one is explained in .env.example.
+  SOURCE_MAX_PER_USER: whole(20, 1, 10_000),
+  SOURCE_REFRESH_HOURS: whole(24, 1, 8760),
+  SOURCE_REFRESH_HOURS_MIN: whole(1, 1, 8760),
+  SOURCE_REFRESH_HOURS_MAX: whole(168, 1, 8760),
+  SOURCE_AGE_DAYS: whole(90, 1, 3650),
+  SOURCE_AGE_DAYS_MAX: whole(365, 1, 3650),
+  SOURCE_MAX_ITEMS: whole(30, 1, 500),
+  SOURCE_MAX_TEXT_LENGTH: whole(20_000, 500, 200_000),
+  SOURCE_MAX_MB: whole(5, 1, 50),
+  SOURCE_TIMEOUT_SECONDS: whole(25, 1, 120),
+  SOURCE_CHECK_MINUTES: whole(5, 1, 1440),
+  SOURCE_RETRY_MINUTES: whole(60, 1, 1440),
+  SOURCE_CONCURRENCY: whole(5, 1, 100),
+  SOURCE_USER_AGENT: withDefault("Mozilla/5.0 (compatible; FeedReader/1.0)"),
+  SOURCE_BLOCKED_SITES: withDefault("linkedin.com,lnkd.in").transform((sites) =>
+    sites.split(",").map((site) => site.trim().toLowerCase()).filter(Boolean),
+  ),
+  SOURCE_GITHUB_API_URL: withDefault("https://api.github.com").pipe(z.url()).transform((url) => url.replace(/\/+$/, "")),
+  SOURCE_GITHUB_TOKEN: z.preprocess(blankIsMissing, z.string().optional()),
 });
+
+const between = (value: number, min: number, max: number) => value >= min && value <= max;
+
+const envSchema = envFields
+  .refine((env) => between(env.SOURCE_REFRESH_HOURS, env.SOURCE_REFRESH_HOURS_MIN, env.SOURCE_REFRESH_HOURS_MAX), {
+    path: ["SOURCE_REFRESH_HOURS"],
+  })
+  .refine((env) => env.SOURCE_AGE_DAYS <= env.SOURCE_AGE_DAYS_MAX, { path: ["SOURCE_AGE_DAYS"] });
 
 export type Env = z.infer<typeof envSchema>;
 

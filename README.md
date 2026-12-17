@@ -2,7 +2,7 @@
 
 Turns a user's work and the topics they follow into social media posts. The full plan is in [docs/KT.md](docs/KT.md).
 
-**Status:** steps 1 and 2 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. Sources, drafts and publishing are not built yet.
+**Status:** steps 1 to 3 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. Topic search, drafts and publishing are not built yet.
 
 ## Run it
 
@@ -36,6 +36,7 @@ pnpm typecheck
 | `apps/dashboard` | Next.js dashboard. It passes `/api/*` to the backend |
 | `packages/db` | Tables and migrations |
 | `packages/providers` | AI providers, one file each |
+| `packages/sources` | Source readers, one file each |
 | `packages/vault` | Encryption for keys and tokens |
 
 To change a table, edit `packages/db/src/schema.ts`, run `pnpm db:generate`, then `pnpm db:migrate`.
@@ -45,6 +46,16 @@ To change a table, edit `packages/db/src/schema.ts`, run `pnpm db:generate`, the
 Models are set in `packages/providers/src/catalog.ts`. Providers retire models often. If users see "The provider no longer offers the model we use", update the model there.
 
 To add a provider, write one file like `groq.ts`, then add it to `catalog.ts` and `index.ts`.
+
+## Sources
+
+Limits, refresh times, blocked sites and the rest are settings in `.env`. Each one is explained in `.env.example`, and has a default if you leave it out. Users pick their own refresh time and item age within those limits.
+
+**Set `SOURCE_GITHUB_TOKEN` before real users join.** Without it, GitHub allows about 12 repo reads an hour for the whole product. A token with no permissions is enough. Private repos are refused even if the token could open them.
+
+User-typed addresses can't reach this computer or a private network. All reads must go through `safe-fetch.ts`, which does that check.
+
+To add a kind of source, write one file like `feed.ts`, then add it to `catalog.ts` and `index.ts`.
 
 ## Master key
 

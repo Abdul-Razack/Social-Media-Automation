@@ -1,7 +1,7 @@
 export class ApiError extends Error {}
 
 /** Calls the backend from the browser, and turns failures into a readable message. */
-export async function api<T>(method: "POST" | "DELETE", path: string, body?: object): Promise<T> {
+export async function api<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {

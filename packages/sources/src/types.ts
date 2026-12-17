@@ -1,0 +1,48 @@
+import type { SafeFetch } from "./safe-fetch.ts";
+
+export type ItemKind = "release" | "pull_request" | "commits" | "readme" | "article";
+
+export interface SourceItem {
+  /** Stays the same each time the source is read, so nothing is saved twice. */
+  externalId: string;
+  kind: ItemKind;
+  title: string;
+  text: string;
+  url: string;
+  publishedAt: Date | null;
+}
+
+export interface SourceConfig {
+  address: string;
+  /** GitHub only: keep just this person's work. */
+  author?: string;
+  /** Leave out anything older than this. */
+  maxAgeDays: number;
+}
+
+export interface SourceSettings {
+  maxItems: number;
+  maxTextLength: number;
+  userAgent: string;
+  githubApiUrl: string;
+  /** Optional. Raises GitHub's limit from 60 to 5,000 requests an hour. */
+  githubToken?: string;
+}
+
+export interface SourceContext {
+  fetch: SafeFetch;
+  settings: SourceSettings;
+  signal?: AbortSignal;
+  now: Date;
+}
+
+export interface SourceResult {
+  /** A name to show, taken from the source itself. */
+  name: string;
+  /** The address to read next time, for example the feed found on a site. */
+  address: string;
+  items: SourceItem[];
+}
+
+/** A new kind of source is one function like this, plus a line in index.ts. */
+export type ReadSource = (config: SourceConfig, context: SourceContext) => Promise<SourceResult>;

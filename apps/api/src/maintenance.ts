@@ -1,14 +1,12 @@
 import type { Db } from "@social/db";
 import { Queue, Worker } from "bullmq";
-import { Redis } from "ioredis";
 import { cleanUpExpired } from "./cleanup.ts";
+import { connectRedis } from "./redis.ts";
 
 /** Starts the queue for housekeeping jobs. Cleanup runs every night at 03:00 UTC. */
 export async function startMaintenance(options: { db: Db; redisUrl: string; queueName?: string }) {
   const name = options.queueName ?? "maintenance";
-  // BullMQ needs this setting so workers keep waiting for jobs if Redis restarts.
-  const connection = new Redis(options.redisUrl, { maxRetriesPerRequest: null });
-  connection.on("error", (error) => console.error("Redis connection problem:", error.message));
+  const connection = connectRedis(options.redisUrl);
 
   const queue = new Queue(name, {
     connection,

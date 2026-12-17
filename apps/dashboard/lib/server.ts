@@ -23,6 +23,45 @@ export interface Connection {
   createdAt: string;
 }
 
+export interface Source {
+  id: string;
+  type: string;
+  address: string;
+  name: string;
+  author?: string;
+  maxAgeDays: number;
+  refreshHours: number;
+  active: boolean;
+  /** Why the last read failed, in plain words. */
+  problem: string | null;
+  lastFetchedAt: string | null;
+  itemCount: number;
+}
+
+export interface Range {
+  default: number;
+  min: number;
+  max: number;
+}
+
+export interface SourceLimits {
+  maxSources: number;
+  maxAgeDays: Range;
+  refreshHours: Range;
+}
+
+export interface Item {
+  id: string;
+  sourceId: string;
+  kind: string;
+  title: string;
+  excerpt: string;
+  url: string;
+  publishedAt: string | null;
+  blocked: boolean;
+  usedAt: string | null;
+}
+
 /** Reads from the backend as the signed-in visitor. Returns null when logged out. */
 async function read<T>(path: string): Promise<T | null> {
   // Pass on the visitor's address, or everyone would share one rate limit.
@@ -48,4 +87,15 @@ export async function requireUser() {
 export async function getConnections() {
   const data = await read<{ connections: Connection[] }>("/api/connections");
   return data?.connections ?? redirect("/login");
+}
+
+export async function getSources() {
+  const data = await read<{ sources: Source[]; limits: SourceLimits }>("/api/sources");
+  return data ?? redirect("/login");
+}
+
+export async function getItems(query: { source?: string; page: number }) {
+  const search = new URLSearchParams({ page: String(query.page), ...(query.source && { source: query.source }) });
+  const data = await read<{ items: Item[]; hasMore: boolean }>(`/api/items?${search}`);
+  return data ?? redirect("/login");
 }

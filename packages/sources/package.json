@@ -1,0 +1,22 @@
+{
+  "name": "@social/sources",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./catalog": "./src/catalog.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "feedsmith": "^3.1.0",
+    "ipaddr.js": "^2.5.0",
+    "linkedom": "^0.18.15",
+    "robots-parser": "^3.1.2",
+    "undici": "^7.30.5"
+  }
+}

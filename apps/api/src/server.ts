@@ -4,7 +4,10 @@ import { buildApp } from "./app.ts";
 import { loadEnv } from "./env.ts";
 import { loggerOptions } from "./logging.ts";
 import { createMailer } from "./mailer.ts";
+import { allowSlowConnections } from "./network.ts";
+import { createSourceSetup } from "./source-settings.ts";
 
+allowSlowConnections();
 const env = loadEnv();
 const { db, close } = createDb(env.DATABASE_URL);
 
@@ -12,6 +15,7 @@ const app = await buildApp({
   db,
   vault: createVault({ masterKey: env.MASTER_KEY, previousKey: env.MASTER_KEY_PREVIOUS }),
   mailer: createMailer({ smtpUrl: env.SMTP_URL, from: env.MAIL_FROM }),
+  sources: createSourceSetup(env),
   appUrl: env.APP_URL,
   sessionSecret: env.SESSION_SECRET,
   logger: loggerOptions,

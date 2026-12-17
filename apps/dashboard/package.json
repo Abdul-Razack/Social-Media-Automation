@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@social/providers": "workspace:*",
+    "@social/sources": "workspace:*",
     "next": "^16.5.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

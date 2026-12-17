@@ -1,0 +1,276 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readEntries } from "../src/feed.ts";
+import { parseRepo } from "../src/github.ts";
+import { createSafeFetch, createSourceReader, type SafeFetch, type SourceErrorKind } from "../src/index.ts";
+import { isPublicAddress } from "../src/safe-fetch.ts";
+import { htmlToText, markdownToText, webLink } from "../src/text.ts";
+
+const NOW = new Date("2026-12-17T12:00:00Z");
+const userAgent = "TestReader/1.0";
+const base = { userAgent, timeoutMs: 1000, maxBytes: 50_000, blockedHosts: ["blocked.example"] };
+const settings = { maxItems: 30, maxTextLength: 5000, userAgent, githubApiUrl: "https://api.github.test" };
+
+const kindOf = (promise: Promise<unknown>): Promise<SourceErrorKind | "success"> =>
+  promise.then(() => "success" as const, (error) => error.kind);
+
+describe("private network protection", () => {
+  const safe = createSafeFetch(base);
+
+  it.each([
+    "127.0.0.1", "10.0.0.5", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
+    "::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::7f00:1",
+  ])("treats %s as private", (address) => expect(isPublicAddress(address)).toBe(false));
+
+  it.each(["140.82.121.4", "2606:4700::1111"])("treats %s as public", (address) =>
+    expect(isPublicAddress(address)).toBe(true));
+
+  it.each<[string, SourceErrorKind]>([
+    ["http://127.0.0.1/", "not_allowed"],
+    ["http://localhost/", "not_allowed"],
+    ["http://2130706433/", "not_allowed"],
+    ["http://0x7f.1/", "not_allowed"],
+    ["http://[::1]/", "not_allowed"],
+    ["http://[::ffff:127.0.0.1]/", "not_allowed"],
+    ["http://169.254.169.254/latest/meta-data", "not_allowed"],
+    ["https://example.com:6380/", "not_allowed"],
+    ["https://blocked.example/", "not_allowed"],
+    ["https://www.blocked.example./", "not_allowed"],
+    ["https://user:pass@example.com/", "bad_address"],
+    ["file:///etc/passwd", "bad_address"],
+    ["not a link", "bad_address"],
+  ])("refuses %s", async (address, kind) => expect(await kindOf(safe(address))).toBe(kind));
+});
+
+describe("reading over the network", () => {
+  let server: Server;
+  let origin: string;
+  const requests: { url: string; authorization?: string }[] = [];
+  const local = createSafeFetch({ ...base, allowPrivateNetwork: true });
+
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      requests.push({ url: request.url!, authorization: request.headers.authorization });
+      if (request.url === "/hop") return response.writeHead(302, { location: "/end" }).end();
+      if (request.url === "/loop") return response.writeHead(302, { location: "/loop" }).end();
+      if (request.url === "/leave") return response.writeHead(302, { location: "https://blocked.example/" }).end();
+      if (request.url === "/other-site") {
+        return response.writeHead(302, { location: `${origin.replace("127.0.0.1", "localhost")}/end` }).end();
+      }
+      if (request.url === "/big") return response.end("x".repeat(60_000));
+      if (request.url === "/slow") return;
+      if (request.url === "/latin") {
+        response.setHeader("content-type", "text/html; charset=iso-8859-1");
+        return response.end(Buffer.from("caf\u00e9", "latin1"));
+      }
+      response.end("the end");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it("follows redirects and checks each address", async () => {
+    expect(await local(`${origin}/hop`)).toMatchObject({ status: 200, url: `${origin}/end`, text: "the end" });
+    expect(await kindOf(local(`${origin}/leave`))).toBe("not_allowed");
+    expect(await kindOf(local(`${origin}/loop`))).toBe("unavailable");
+  });
+
+  it("never sends a token on to another site", async () => {
+    requests.length = 0;
+    await local(`${origin}/other-site`, { headers: { authorization: "Bearer secret" } });
+    expect(requests.map((r) => r.authorization)).toEqual(["Bearer secret", undefined]);
+  });
+
+  it("stops at large and slow pages", async () => {
+    expect(await kindOf(local(`${origin}/big`))).toBe("too_large");
+    expect(await kindOf(local(`${origin}/slow`))).toBe("unavailable");
+  });
+
+  it("reads older character sets", async () => {
+    expect((await local(`${origin}/latin`)).text).toBe("café");
+  });
+});
+
+/** A pretend internet: each address gives a fixed answer. */
+function fakeWeb(pages: Record<string, unknown>) {
+  const calls: string[] = [];
+  const fetch: SafeFetch = async (url) => {
+    calls.push(url);
+    const key = Object.keys(pages).find((page) => url === page || url.startsWith(`${page}?`));
+    const page = key === undefined ? { status: 404, body: "" } : pages[key];
+    const { status = 200, body = page, type = "text/html", headers = {} } =
+      typeof page === "object" && page !== null && ("body" in page || "status" in page) ? (page as any) : {};
+    const all = new Headers({ "content-type": type, ...headers });
+    return { status, url, headers: all, text: typeof body === "string" ? body : JSON.stringify(body) };
+  };
+  return { read: createSourceReader({ fetch, settings }), calls };
+}
+
+describe("github", () => {
+  it.each([
+    ["https://github.com/acme/erp", "acme/erp"],
+    ["github.com/acme/erp.git", "acme/erp"],
+    ["acme/erp", "acme/erp"],
+    ["https://github.com/acme/erp/pull/4?x=1#y", "acme/erp"],
+  ])("understands %s", (address, repo) => expect(parseRepo(address)).toBe(repo));
+
+  it.each(["https://gitlab.com/acme/erp", "acme", "", "acme/..", "../../user"])("refuses %s", (address) =>
+    expect(() => parseRepo(address)).toThrow());
+
+  const api = "https://api.github.test/repos/acme/erp";
+  const asha = { login: "Asha", type: "User" };
+  const bot = { login: "dependabot[bot]", type: "Bot" };
+  const commit = (message: string, date: string, author = asha, parents = 1) => ({
+    sha: message, html_url: `https://github.com/acme/erp/commit/${message.length}`,
+    commit: { message, author: { date } }, author, parents: Array(parents),
+  });
+  const repo = {
+    full_name: "acme/erp", private: false, html_url: "https://github.com/acme/erp",
+    description: "An ERP", topics: ["azure"], pushed_at: "2026-12-16T00:00:00Z",
+  };
+  const pages = {
+    [api]: repo,
+    [`${api}/readme`]: "# ERP\n\nRuns on Azure.",
+    [`${api}/releases`]: [
+      { id: 1, name: "v2", tag_name: "v2", body: "Faster", html_url: "https://github.com/r/1", published_at: "2026-12-10T00:00:00Z", draft: false, author: asha },
+      { id: 2, name: "old", tag_name: "v1", body: "", html_url: "https://github.com/r/2", published_at: "2025-01-01T00:00:00Z", draft: false, author: asha },
+    ],
+    [`${api}/pulls`]: [
+      { number: 5, title: "Add invoices", body: "<!-- template -->Adds invoices", html_url: "https://github.com/p/5", merged_at: "2026-12-12T00:00:00Z", user: asha },
+      { number: 6, title: "Closed, not merged", body: "", html_url: "https://github.com/p/6", merged_at: null, user: asha },
+      { number: 7, title: "Bump lodash", body: "", html_url: "https://github.com/p/7", merged_at: "2026-12-12T00:00:00Z", user: bot },
+      { number: 8, title: "By someone else", body: "", html_url: "https://github.com/p/8", merged_at: "2026-12-12T00:00:00Z", user: { login: "bilal", type: "User" } },
+    ],
+    [`${api}/commits`]: [
+      commit("Add tax report\n\nLong details", "2026-12-15T10:00:00Z"),
+      commit("Fix totals", "2026-12-14T00:00:00Z"),
+      commit("Merge branch", "2026-12-14T00:00:00Z", asha, 2),
+      commit("Bump x", "2026-12-14T00:00:00Z", bot),
+      commit("Sunday work", "2026-12-13T23:00:00Z"),
+    ],
+  };
+  const config = { address: "acme/erp", maxAgeDays: 90 };
+
+  it("collects releases, merged work, weekly commits and the README", async () => {
+    const { items, name } = await fakeWeb(pages).read("github", config, { now: NOW });
+    expect(name).toBe("acme/erp");
+    expect(items.map((item) => item.externalId)).toEqual([
+      "readme", "commits:2026-12-14", "commits:2026-12-07", "pull:5", "pull:8", "release:1",
+    ]);
+    expect(items[0]!.text).toContain("Runs on Azure.");
+    expect(items[1]!.text).toBe("- Add tax report\n- Fix totals");
+    expect(items.find((item) => item.externalId === "pull:5")!.text).toBe("Adds invoices");
+  });
+
+  it("keeps one person's work when asked", async () => {
+    const web = fakeWeb(pages);
+    const { items } = await web.read("github", { ...config, author: "asha" }, { now: NOW });
+    expect(items.map((item) => item.externalId)).not.toContain("pull:8");
+    expect(web.calls.find((url) => url.includes("/commits"))).toContain("author=asha");
+  });
+
+  it("refuses a private repo, even when the server token can open it", async () => {
+    const web = fakeWeb({ ...pages, [api]: { ...repo, private: true } });
+    expect(await kindOf(web.read("github", config, { now: NOW }))).toBe("not_found");
+    expect(web.calls).toHaveLength(1);
+  });
+
+  it("recognises GitHub's hourly limit", async () => {
+    const limited = { [api]: { status: 403, body: {}, headers: { "x-ratelimit-remaining": "0" } } };
+    expect(await kindOf(fakeWeb(limited).read("github", config))).toBe("rate_limited");
+  });
+});
+
+const rss = (items: string) =>
+  `<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Tech &amp; Co</title><link>https://blog.test</link>${items}</channel></rss>`;
+
+describe("feeds", () => {
+  const feed = rss(`
+    <item><title>New &lt;b&gt;post&lt;/b&gt;</title><link>https://blog.test/new</link><guid isPermaLink="false">id-1</guid><pubDate>Tue, 15 Dec 2026 10:00:00 GMT</pubDate><description>Short</description><content:encoded><![CDATA[<p>Full text</p><script>bad()</script><p>More</p>]]></content:encoded></item>
+    <item><title>Too old</title><link>https://blog.test/old</link><pubDate>Tue, 15 Dec 2020 10:00:00 GMT</pubDate></item>
+    <item><title>Bad link</title><link>javascript:alert(1)</link></item>
+    <item><title>No date</title><link>/relative</link></item>`);
+
+  it("reads articles, and skips old ones and unsafe links", async () => {
+    const result = await fakeWeb({ "https://blog.test/feed": feed }).read(
+      "feed", { address: "https://blog.test/feed", maxAgeDays: 30 }, { now: NOW });
+    expect(result.name).toBe("Tech & Co");
+    expect(result.items.map((item) => [item.externalId, item.title, item.url])).toEqual([
+      ["id-1", "New post", "https://blog.test/new"],
+      ["https://blog.test/relative", "No date", "https://blog.test/relative"],
+    ]);
+    expect(result.items[0]!.text).toBe("Full text\nMore");
+  });
+
+  it("accepts a link without https://", async () => {
+    const result = await fakeWeb({ "https://blog.test/feed": feed }).read("feed", { address: "blog.test/feed", maxAgeDays: 30 });
+    expect(result.address).toBe("https://blog.test/feed");
+  });
+
+  it("finds the feed when given a site's address", async () => {
+    const html = `<html><head>
+      <link rel="alternate" type="application/rss+xml" title="Comments Feed" href="/comments/feed">
+      <link rel="alternate" type="application/rss+xml" href="/feed"></head><body></body></html>`;
+    const web = fakeWeb({ "https://blog.test/": html, "https://blog.test/feed": feed });
+    const result = await web.read("feed", { address: "https://blog.test/", maxAgeDays: 30 }, { now: NOW });
+    expect(result.address).toBe("https://blog.test/feed");
+  });
+
+  it("says when a site has no feed", async () => {
+    const web = fakeWeb({ "https://blog.test/": "<html><body>Hi</body></html>" });
+    expect(await kindOf(web.read("feed", { address: "https://blog.test/", maxAgeDays: 30 }))).toBe("no_feed");
+  });
+
+  it("reads Atom and JSON feeds", () => {
+    const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><id>x</id><updated>2026-12-01T00:00:00Z</updated><entry><id>e1</id><title>Hello</title><link rel="self" href="https://a.test/self"/><link href="https://a.test/1"/><updated>2026-12-01T00:00:00Z</updated><content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry></feed>`;
+    expect(readEntries(atom)!.entries[0]).toMatchObject({ id: "e1", title: "Hello", link: "https://a.test/1", html: "<p>Body</p>" });
+    const json = JSON.stringify({
+      version: "https://jsonfeed.org/version/1.1", title: "J",
+      items: [{ id: "j1", url: "https://j.test/1", title: "Hi", content_text: "Body", date_published: "2026-12-01T00:00:00Z" }],
+    });
+    expect(readEntries(json)!.entries[0]).toMatchObject({ id: "j1", link: "https://j.test/1", html: "Body" });
+  });
+});
+
+describe("web pages", () => {
+  const address = "https://site.test/post";
+  const article = `<html><head><title>My post</title><meta property="article:published_time" content="2026-12-01T00:00:00Z"></head><body><nav>Menu</nav><article><h1>My post</h1>${"<p>This paragraph has enough words to count as a real article for readers.</p>".repeat(8)}</article></body></html>`;
+  const read = (pages: Record<string, unknown>) => fakeWeb(pages).read("page", { address, maxAgeDays: 30 }, { now: NOW });
+
+  it("keeps the article and drops the menu", async () => {
+    const { items } = await read({ [address]: article });
+    expect(items[0]).toMatchObject({ title: "My post", url: address, publishedAt: new Date("2026-12-01T00:00:00Z") });
+    expect(items[0]!.text).not.toContain("Menu");
+  });
+
+  it.each<[SourceErrorKind, Record<string, unknown>]>([
+    ["robots", { [address]: article, "https://site.test/robots.txt": "User-agent: *\nDisallow: /post" }],
+    ["refused", { [address]: { status: 403, body: "" } }],
+    ["not_found", {}],
+    ["no_article", { [address]: "<html><body><p>Short</p></body></html>" }],
+    ["not_text", { [address]: { body: "%PDF", type: "application/pdf" } }],
+  ])("reports %s", async (kind, pages) => expect(await kindOf(read(pages))).toBe(kind));
+});
+
+it("cuts long text, and counts the same item once", async () => {
+  const items = `<item><title>T</title><link>https://b.test/1</link><description>${"word ".repeat(3000)}</description></item>`;
+  const result = await fakeWeb({ "https://b.test/f": rss(items + items) }).read("feed", { address: "https://b.test/f", maxAgeDays: 9 });
+  expect(result.items).toHaveLength(1);
+  expect(result.items[0]!.text.length).toBeLessThanOrEqual(settings.maxTextLength + 1);
+});
+
+it("cleans GitHub text without touching code", () => {
+  const readme = `<!-- note -->\n<div align="center"><a href="https://x.test">\n<img src="a.png" /></a></div>\n\n[![CI](https://x.test/b.svg)](https://x.test/ci)\n\n# Title\n\nUse \`List<String>\` when a < b. [Docs](https://x.test/d)`;
+  expect(markdownToText(readme)).toBe("# Title\n\nUse `List<String>` when a < b. [Docs](https://x.test/d)");
+});
+
+it("cleans text and links", () => {
+  expect(htmlToText("<p>One</p><p>Two &amp; three</p>\u0000")).toBe("One\nTwo & three");
+  expect(webLink("javascript:alert(1)")).toBeNull();
+  expect(webLink("data:text/html,x")).toBeNull();
+});
