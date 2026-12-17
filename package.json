@@ -1,0 +1,25 @@
+{
+  "name": "social-automation",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "bootstrap": "node scripts/setup-env.mjs && pnpm services && pnpm db:migrate",
+    "services": "docker compose up -d --wait",
+    "dev": "pnpm services && pnpm db:migrate && pnpm --parallel --filter './apps/*' run dev",
+    "db:generate": "pnpm --filter @social/db generate",
+    "db:migrate": "pnpm --filter @social/db migrate",
+    "test": "pnpm services && pnpm -r --workspace-concurrency=1 run test",
+    "typecheck": "pnpm -r run typecheck",
+    "build": "pnpm --filter @social/dashboard build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

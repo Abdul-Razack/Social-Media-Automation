@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --canvas: light-dark(#f6f7f4, #121512);
+  --surface: light-dark(#ffffff, #1a1e1a);
+  --line: light-dark(#dfe3da, #2e342e);
+  --ink: light-dark(#1a211b, #e8ece6);
+  --muted: light-dark(#5b665c, #9aa59b);
+  --accent: light-dark(#1f6b45, #6fcf9a);
+  --on-accent: light-dark(#ffffff, #0f1a13);
+  --accent-soft: light-dark(#e4f1e9, #1f3227);
+  --danger: light-dark(#b3261e, #ff9a91);
+  --danger-soft: light-dark(#fcebe9, #3a1f1d);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}

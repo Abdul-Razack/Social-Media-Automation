@@ -1,0 +1,99 @@
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import { sql, type Db } from "@social/db";
+import type { Vault } from "@social/vault";
+import { fromNodeHeaders } from "better-auth/node";
+import Fastify, { type FastifyServerOptions } from "fastify";
+import { ZodError } from "zod";
+import { createAuth } from "./auth.ts";
+import { createConnectionStore } from "./connections.ts";
+import type { Mailer } from "./mailer.ts";
+import { authRoutes } from "./routes/auth.ts";
+import { connectionRoutes } from "./routes/connections.ts";
+
+export interface SignedInUser {
+  id: string;
+  name: string;
+  email: string;
+  timeZone: string;
+  plan: string;
+}
+
+declare module "fastify" {
+  interface FastifyRequest {
+    user: SignedInUser;
+  }
+}
+
+export interface AppOptions {
+  db: Db;
+  vault: Vault;
+  mailer: Mailer;
+  appUrl: string;
+  sessionSecret: string;
+  rateLimit?: boolean;
+  logger?: FastifyServerOptions["logger"];
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+export async function buildApp(options: AppOptions) {
+  const app = Fastify({
+    logger: options.logger ?? false,
+    // Only the dashboard on this machine may report a visitor's address.
+    trustProxy: "loopback",
+    bodyLimit: 1024 * 1024,
+  });
+  const limited = options.rateLimit ?? true;
+
+  const auth = createAuth({
+    db: options.db,
+    mailer: options.mailer,
+    appUrl: options.appUrl,
+    secret: options.sessionSecret,
+    rateLimit: limited,
+    onMailError: (error) => app.log.error({ err: error }, "Could not send an email"),
+  });
+
+  await app.register(helmet);
+  if (limited) await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+
+  app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
+    if (error instanceof ZodError) {
+      return reply.status(400).send({ message: error.issues[0]?.message ?? "Check the form." });
+    }
+    const status = error.statusCode ?? 500;
+    if (status < 500) return reply.status(status).send({ message: error.message });
+    request.log.error({ err: error }, "Request failed");
+    return reply.status(500).send({ message: "Something went wrong on our side. Try again." });
+  });
+
+  app.get("/api/health", async () => {
+    await options.db.execute(sql`select 1`);
+    return { status: "ok" };
+  });
+
+  authRoutes(app, { auth, appUrl: options.appUrl });
+
+  // Everything registered in here needs a login.
+  await app.register(async (secured) => {
+    secured.decorateRequest("user", null as unknown as SignedInUser);
+
+    secured.addHook("onRequest", async (request, reply) => {
+      // Stops other websites from using a signed-in visitor's cookies.
+      if (!SAFE_METHODS.has(request.method) && request.headers.origin !== options.appUrl) {
+        return reply.status(403).send({ message: "This request came from an unknown site." });
+      }
+      const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+      if (!session) return reply.status(401).send({ message: "Log in to continue." });
+      const { id, name, email, timeZone, plan } = session.user;
+      request.user = { id, name, email, timeZone: timeZone ?? "UTC", plan: plan ?? "free" };
+      reply.header("cache-control", "no-store");
+    });
+
+    secured.get("/api/me", async (request) => ({ user: request.user }));
+    connectionRoutes(secured, { store: createConnectionStore(options.db, options.vault) });
+  });
+
+  return app;
+}
