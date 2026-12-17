@@ -15,7 +15,9 @@
   "dependencies": {
     "@fastify/helmet": "^13.2.1",
     "@fastify/rate-limit": "^11.3.0",
+    "@social/content": "workspace:*",
     "@social/db": "workspace:*",
+    "@social/media": "workspace:*",
     "@social/providers": "workspace:*",
     "@social/sources": "workspace:*",
     "@social/vault": "workspace:*",

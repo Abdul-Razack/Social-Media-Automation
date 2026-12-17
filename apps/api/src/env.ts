@@ -40,6 +40,25 @@ const envFields = z.object({
   ),
   SOURCE_GITHUB_API_URL: withDefault("https://api.github.com").pipe(z.url()).transform((url) => url.replace(/\/+$/, "")),
   SOURCE_GITHUB_TOKEN: z.preprocess(blankIsMissing, z.string().optional()),
+
+  // Drafts, cards and videos. Each one is explained in .env.example.
+  DRAFT_LENGTH: whole(1200, 100, 60_000),
+  DRAFT_LENGTH_MIN: whole(300, 100, 60_000),
+  DRAFT_LENGTH_MAX: whole(2200, 100, 60_000),
+  DRAFT_HOOKS: whole(3, 1, 10),
+  DRAFT_BATCH_MAX: whole(10, 1, 100),
+  DRAFT_OPEN_MAX: whole(50, 1, 10_000),
+  DRAFT_SOURCE_LENGTH_MIN: whole(200, 1, 10_000),
+  DRAFT_SOURCE_LENGTH_MAX: whole(8000, 500, 200_000),
+  DRAFT_RECENT_DAYS: whole(30, 1, 3650),
+  DRAFT_COPIED_WORDS: whole(12, 4, 100),
+  DRAFT_PICK_TRIES: whole(8, 1, 50),
+  DRAFT_CONCURRENCY: whole(3, 1, 100),
+  MEDIA_FOLDER: withDefault("data/media"),
+  MEDIA_KEEP_DAYS: whole(30, 1, 3650),
+  MEDIA_FONT: withDefault("Sans"),
+  MEDIA_VIDEO_SECONDS: whole(8, 3, 60),
+  MEDIA_FFMPEG_PATH: withDefault("ffmpeg"),
 });
 
 const between = (value: number, min: number, max: number) => value >= min && value <= max;
@@ -47,6 +66,9 @@ const between = (value: number, min: number, max: number) => value >= min && val
 const envSchema = envFields
   .refine((env) => between(env.SOURCE_REFRESH_HOURS, env.SOURCE_REFRESH_HOURS_MIN, env.SOURCE_REFRESH_HOURS_MAX), {
     path: ["SOURCE_REFRESH_HOURS"],
+  })
+  .refine((env) => between(env.DRAFT_LENGTH, env.DRAFT_LENGTH_MIN, env.DRAFT_LENGTH_MAX), {
+    path: ["DRAFT_LENGTH"],
   })
   .refine((env) => env.SOURCE_AGE_DAYS <= env.SOURCE_AGE_DAYS_MAX, { path: ["SOURCE_AGE_DAYS"] });
 

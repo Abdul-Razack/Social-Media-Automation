@@ -1,6 +1,8 @@
 import { createDb } from "@social/db";
 import { createVault } from "@social/vault";
 import { buildApp } from "./app.ts";
+import { createDraftQueue } from "./draft-jobs.ts";
+import { createDraftSetup } from "./draft-settings.ts";
 import { loadEnv } from "./env.ts";
 import { loggerOptions } from "./logging.ts";
 import { createMailer } from "./mailer.ts";
@@ -11,11 +13,15 @@ allowSlowConnections();
 const env = loadEnv();
 const { db, close } = createDb(env.DATABASE_URL);
 
+const draftQueue = createDraftQueue(env.REDIS_URL);
+
 const app = await buildApp({
   db,
   vault: createVault({ masterKey: env.MASTER_KEY, previousKey: env.MASTER_KEY_PREVIOUS }),
   mailer: createMailer({ smtpUrl: env.SMTP_URL, from: env.MAIL_FROM }),
   sources: createSourceSetup(env),
+  drafts: createDraftSetup(env),
+  queueDrafts: draftQueue.add,
   appUrl: env.APP_URL,
   sessionSecret: env.SESSION_SECRET,
   logger: loggerOptions,
@@ -24,6 +30,7 @@ const app = await buildApp({
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     await app.close();
+    await draftQueue.stop();
     await close();
     process.exit(0);
   });

@@ -3,6 +3,9 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
+
+# made by the app
+/data/
 next-env.d.ts
 
 # secrets

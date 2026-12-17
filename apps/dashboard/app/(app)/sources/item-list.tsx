@@ -7,6 +7,8 @@ import { inputStyles, Notice } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { Item, Source } from "@/lib/server";
 
+const linkStyles = "py-1 text-sm underline underline-offset-4 disabled:opacity-60";
+
 const pageLink = (source: string | undefined, page: number) => {
   const query = new URLSearchParams({ ...(source && { source }), ...(page > 1 && { page: String(page) }) });
   return query.size > 0 ? `/sources?${query}` : "/sources";
@@ -33,11 +35,11 @@ export function ItemList({
   const names = new Map(sources.map((source) => [source.id, source.name]));
   const dates = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone });
 
-  async function setBlocked({ id, blocked }: Item) {
+  async function run(id: string, action: () => Promise<unknown>) {
     setBusy(id);
     setError(null);
     try {
-      await api("PATCH", `/api/items/${id}`, { blocked: !blocked });
+      await action();
       router.refresh();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Something went wrong. Try again.");
@@ -96,20 +98,41 @@ export function ItemList({
                   {names.get(item.sourceId)}
                   {item.publishedAt && ` · ${dates.format(new Date(item.publishedAt))}`}
                   {item.blocked && " · Blocked"}
+                  {item.usedAt && " · Used"}
                 </p>
                 {item.excerpt && !item.blocked && (
                   <p className="line-clamp-2 text-sm break-words">{item.excerpt}</p>
                 )}
               </div>
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => setBlocked(item)}
-                aria-label={`${item.blocked ? "Unblock" : "Block"} ${item.title}`}
-                className="shrink-0 py-1 text-sm underline underline-offset-4 disabled:opacity-60"
-              >
-                {item.blocked ? "Unblock" : "Block"}
-              </button>
+              <div className="flex shrink-0 flex-col items-end gap-x-4 sm:flex-row">
+                {!item.blocked && (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      run(item.id, async () => {
+                        await api("POST", "/api/posts", { itemId: item.id });
+                        router.push("/drafts");
+                      })
+                    }
+                    aria-label={`Write a draft about ${item.title}`}
+                    className={linkStyles}
+                  >
+                    {item.usedAt ? "Write again" : "Write"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    run(item.id, () => api("PATCH", `/api/items/${item.id}`, { blocked: !item.blocked }))
+                  }
+                  aria-label={`${item.blocked ? "Unblock" : "Block"} ${item.title}`}
+                  className={linkStyles}
+                >
+                  {item.blocked ? "Unblock" : "Block"}
+                </button>
+              </div>
             </li>
           ))}
         </ul>

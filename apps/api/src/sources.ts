@@ -59,6 +59,7 @@ export interface SourceChanges {
   active?: boolean;
   /** Null removes the filter. */
   author?: string | null;
+  mine?: boolean;
   maxAgeDays?: number;
   refreshHours?: number;
 }
@@ -113,6 +114,8 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
           text: sql`excluded.text`,
           url: sql`excluded.url`,
           publishedAt: sql`excluded.published_at`,
+          // New text can make a short item worth writing about.
+          thin: sql`${items.thin} and ${items.text} = excluded.text`,
           updatedAt: sql`now()`,
         },
         // A draft was checked against this text, so it must stay as it was.
@@ -187,11 +190,12 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
     /** Reads the source first, so only ones that work are saved. Throws SourceError when it can't. */
     async add(
       userId: string,
-      input: { type: SourceType; address: string; author?: string; maxAgeDays?: number; refreshHours?: number },
+      input: { type: SourceType; address: string; author?: string; mine?: boolean; maxAgeDays?: number; refreshHours?: number },
     ) {
       await checkRoom(db, userId);
       const options: Options = {
         ...(input.type === "github" && input.author && { author: input.author }),
+        ...(input.mine && { mine: true }),
         maxAgeDays: input.maxAgeDays ?? limits.maxAgeDays.default,
         refreshHours: input.refreshHours ?? limits.refreshHours.default,
       };
@@ -232,6 +236,7 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
         maxAgeDays: changes.maxAgeDays ?? source.options.maxAgeDays,
         refreshHours: changes.refreshHours ?? source.options.refreshHours,
       };
+      if (changes.mine ?? source.options.mine) options.mine = true;
       const author = changes.author === undefined ? source.options.author : changes.author;
       if (source.type === "github" && author) options.author = author;
 

@@ -46,12 +46,14 @@ export function sourceRoutes(app: FastifyInstance, { store, limits }: { store: S
     type: z.enum(SOURCE_TYPE_IDS, "Choose a type from the list."),
     address: z.string().trim().min(1, "Paste a link first.").max(2000, "That link is too long."),
     author: author.optional(),
+    mine: z.boolean().optional(),
     ...options,
   });
   const updateBody = z.object({
     name: z.string().trim().min(1, "Give this source a name.").max(120, "Use 120 characters or fewer.").optional(),
     active: z.boolean().optional(),
     author: author.nullable().optional(),
+    mine: z.boolean().optional(),
     ...options,
   });
 

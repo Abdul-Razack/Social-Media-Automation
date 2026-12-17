@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
 
 const buttonStyles = {
   primary: "bg-accent text-on-accent hover:opacity-90",
@@ -38,6 +38,34 @@ export function Field({
         name={id}
         aria-describedby={hint ? `${id}-hint` : undefined}
         className={inputStyles}
+        {...props}
+      />
+      {hint && (
+        <p id={`${id}-hint`} className="text-xs text-muted">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function TextArea({
+  label,
+  hint,
+  id,
+  ...props
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { label: string; id: string; hint?: string }) {
+  return (
+    <div className="grid content-start gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <textarea
+        id={id}
+        name={id}
+        rows={3}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        className={`${inputStyles} py-2`}
         {...props}
       />
       {hint && (

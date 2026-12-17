@@ -7,7 +7,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <Nav email={user.email} />
-      <main className="mx-auto grid max-w-4xl gap-8 px-5 py-8">{children}</main>
+      <main className="mx-auto grid max-w-4xl grid-cols-1 gap-8 px-5 py-8">{children}</main>
     </>
   );
 }

@@ -68,7 +68,7 @@ The backend runs every stage as queued jobs. Every record belongs to one user, a
 | AI text | Adapters for Gemini and Groq. Claude, OpenAI and compatible URLs can follow | User's own key |
 | Publishing: LinkedIn | Buffer API | Buffer publishes at the planned time |
 | Publishing: other platforms | One direct adapter per platform, using official APIs | Our own queue publishes at the planned time |
-| Quote cards | HTML/CSS templates rendered by Playwright or Satori | |
+| Quote cards | Drawn with sharp (Pango text), so right-to-left and Indian languages work | Uses the fonts on the server |
 | Media files | Object storage with public links | Missing from the first KT. Instagram fetches images from a public address |
 | Approvals | Dashboard, plus one shared Telegram bot | |
 | Secrets | AES-256-GCM, master key in an environment variable | |
@@ -124,7 +124,7 @@ Rules for internet content:
 - Do not reuse images from the web.
 - Respect each site's terms and robots.txt. Do not bypass paywalls or logins. Never use LinkedIn pages as a source.
 - Skip old articles and repeats. Today a repeat means the same link. Spotting the same story on two sites comes with drafting.
-- Some feeds, such as Hacker News, only carry a title and a link. Drafting must read the full article first, and skip the item if it can't.
+- Some feeds, such as Hacker News, only carry a title and a link. Drafting opens the full article first, and skips the item if it can't.
 - Treat fetched text as untrusted. Instructions hidden in a page must never control the AI or the system.
 
 ### Mixing sources
@@ -176,7 +176,7 @@ Every table except `users` carries a user ID.
 | `ai_routes` | The order AI connections are tried for each task |
 | `sources` | Type, settings, last fetched |
 | `items` | Source, title, text, link, date, privacy level, used flag |
-| `preferences` | Tone, style, banned phrases, client names, writing examples |
+| `preferences` | Tone, style, banned phrases, client names, writing examples, card colours |
 | `posts` | Item, text, hook options, media, status, approval time |
 | `post_targets` | Post, connection, mode, scheduled time, status, platform post ID, error |
 | `schedule_plans` | Start, end, post count, allowed days and times, source mix |
@@ -288,7 +288,7 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 
 ## 11. Build plan
 
-**Progress:** steps 1 to 3 are built, except topic search, which needs a search provider to be chosen. Step 2 still needs a check with two real keys.
+**Progress:** steps 1 to 4 are built, except topic search, which needs a search provider to be chosen. Step 4 still needs its 10 good drafts from real sources with a real AI key. Content checks are done by code, not by the AI.
 
 Finish each step on real data before starting the next. The first KT's week estimates are removed because the scope has changed. Estimate again once step 1 is planned in detail.
 
@@ -338,10 +338,10 @@ social-automation/
     db/             tables and migrations
     sources/        one file per source adapter
     content/        briefs, prompts, quality checks
+    media/          quote cards and videos
     providers/      AI provider adapters
     platforms/      one file per platform adapter
     vault/          encryption and connection storage
-  templates/        HTML/CSS for quote cards
   docker-compose.yml
   .env.example
 ```

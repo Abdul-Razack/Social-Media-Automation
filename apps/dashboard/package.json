@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc -p ."
   },
   "dependencies": {
+    "@social/content": "workspace:*",
     "@social/providers": "workspace:*",
     "@social/sources": "workspace:*",
     "next": "^16.5.2",

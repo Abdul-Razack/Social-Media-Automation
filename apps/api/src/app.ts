@@ -8,9 +8,13 @@ import Fastify, { type FastifyServerOptions } from "fastify";
 import { ZodError } from "zod";
 import { createAuth } from "./auth.ts";
 import { createConnectionStore } from "./connections.ts";
+import type { DraftSetup } from "./draft-settings.ts";
 import type { Mailer } from "./mailer.ts";
+import { createPostStore } from "./posts.ts";
+import { createPreferenceStore } from "./preferences.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
+import { postRoutes } from "./routes/posts.ts";
 import { sourceRoutes } from "./routes/sources.ts";
 import type { SourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
@@ -37,6 +41,9 @@ export interface AppOptions {
   /** Tests pass fakes here. */
   aiClients?: AiClients;
   sources: SourceSetup;
+  drafts: DraftSetup;
+  /** Tells the worker there are drafts to write. */
+  queueDrafts: (posts: { id: string; userId: string }[]) => Promise<void>;
   appUrl: string;
   sessionSecret: string;
   rateLimit?: boolean;
@@ -110,6 +117,14 @@ export async function buildApp(options: AppOptions) {
     sourceRoutes(secured, {
       store: createSourceStore({ db: options.db, ...options.sources }),
       limits: options.sources.limits,
+    });
+    const preferences = createPreferenceStore(options.db, options.drafts.preferenceLimits);
+    postRoutes(secured, {
+      store: createPostStore({ db: options.db, preferences, setup: options.drafts }),
+      preferences,
+      connections: store,
+      setup: options.drafts,
+      queue: options.queueDrafts,
     });
   });
 

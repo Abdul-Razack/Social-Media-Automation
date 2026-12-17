@@ -20,7 +20,7 @@ it("plans the nightly cleanup and runs a job through the real queue", async () =
     expect(scheduled?.pattern).toBe("0 3 * * *");
 
     const job = await maintenance.queue.add("clean-up-expired", {});
-    expect(await job.waitUntilFinished(events, 10_000)).toEqual({ sessions: 0, verifications: 0 });
+    expect(await job.waitUntilFinished(events, 10_000)).toEqual({ sessions: 0, verifications: 0, media: 0 });
   } finally {
     await events.close();
     eventsConnection.disconnect();

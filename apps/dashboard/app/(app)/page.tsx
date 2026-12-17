@@ -1,14 +1,19 @@
 import Link from "next/link";
-import { getConnections, getSources, requireUser } from "@/lib/server";
+import { getConnections, getPosts, getPreferences, getSources, requireUser } from "@/lib/server";
 
 const upcoming = [
-  "Set your writing style",
-  "Review a week of drafts",
+  "Approve a week of posts at once",
   "Connect LinkedIn, Instagram, Facebook and YouTube",
 ];
 
 export default async function OverviewPage() {
-  const [user, connections, { sources }] = await Promise.all([requireUser(), getConnections(), getSources()]);
+  const [user, connections, { sources }, style, { posts, unusedItems }] = await Promise.all([
+    requireUser(),
+    getConnections(),
+    getSources(),
+    getPreferences(),
+    getPosts(),
+  ]);
   const working = connections.filter((connection) => connection.status === "working").length;
   const keyStatus =
     connections.length === 0
@@ -35,6 +40,23 @@ export default async function OverviewPage() {
           : `${sources.length} added, with ${itemCount} ${itemCount === 1 ? "item" : "items"} to post about`,
       href: "/sources",
       action: sources.length > 0 ? "View sources" : "Add a source",
+    },
+    {
+      title: "Set your writing style",
+      status: style.saved ? "Saved" : "Optional, but posts sound more like you",
+      href: "/style",
+      action: style.saved ? "Change it" : "Set it",
+    },
+    {
+      title: "Write your drafts",
+      status:
+        posts.length > 0
+          ? "Read, edit and improve them"
+          : unusedItems > 0
+            ? `${unusedItems} ${unusedItems === 1 ? "item is" : "items are"} ready to write about`
+            : "Needs an AI key and a source",
+      href: "/drafts",
+      action: posts.length > 0 ? "View drafts" : "Write drafts",
     },
   ];
 

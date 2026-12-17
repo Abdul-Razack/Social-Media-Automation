@@ -1,8 +1,13 @@
 import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createDb, runMigrations, sql } from "@social/db";
 import type { AiClients } from "@social/providers";
+import { createMedia } from "@social/media";
 import { createVault } from "@social/vault";
 import { buildApp } from "../src/app.ts";
+import type { DraftSetup } from "../src/draft-settings.ts";
 import type { SourceLimits, SourceSetup } from "../src/source-settings.ts";
 
 export const APP_URL = "http://localhost:3000";
@@ -29,6 +34,14 @@ export async function startTestApp(
   await db.execute(sql`truncate users, verifications, rate_limits cascade`);
 
   const vault = createVault({ masterKey: randomBytes(32).toString("base64") });
+  const mediaFolder = await mkdtemp(join(tmpdir(), "social-test-"));
+  const drafts: DraftSetup = {
+    content: { hookCount: 3, maxSourceLength: 8000, recentDays: 30, copiedWords: 12 },
+    preferenceLimits: { maxLength: { default: 1200, min: 300, max: 2200 } },
+    limits: { maxBatch: 5, maxOpen: 6, minSourceLength: 50, pickTries: 4 },
+    media: createMedia({ folder: mediaFolder, ffmpegPath: "ffmpeg", seconds: 1, font: "Sans" }),
+  };
+  const queued: { id: string; userId: string }[] = [];
   const emails: { to: string; subject: string; text: string }[] = [];
   const app = await buildApp({
     db,
@@ -42,15 +55,17 @@ export async function startTestApp(
       read: options.read ?? (() => Promise.reject(new Error("This test has no sources."))),
       limits: TEST_LIMITS,
     },
+    drafts,
+    queueDrafts: async (posts) => void queued.push(...posts),
     rateLimit: options.rateLimit ?? false,
   });
 
   async function call(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     url: string,
-    options: { body?: object; cookie?: string; origin?: string | null } = {},
+    options: { body?: object; cookie?: string; origin?: string | null; headers?: Record<string, string> } = {},
   ) {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...options.headers };
     if (options.cookie) headers.cookie = options.cookie;
     if (options.origin !== null) headers.origin = options.origin ?? APP_URL;
     const response = await app.inject({ method, url, headers, payload: options.body });
@@ -79,12 +94,15 @@ export async function startTestApp(
   return {
     db,
     vault,
+    drafts,
+    queued,
     emails,
     call,
     signUp,
     async stop() {
       await app.close();
       await close();
+      await rm(mediaFolder, { recursive: true, force: true });
     },
   };
 }

@@ -31,6 +31,15 @@ export function OptionFields({
           />
         </div>
       )}
+      <label className="flex items-start gap-2 text-sm sm:col-span-2">
+        <input type="checkbox" name="mine" defaultChecked={source?.mine} className="mt-0.5 size-4 accent-accent" />
+        <span>
+          <span className="font-medium">This is my own work</span>
+          <span className="block text-xs text-muted">
+            Posts then say &ldquo;I&rdquo;. Leave it off for other people&apos;s work.
+          </span>
+        </span>
+      </label>
       <Field
         id={`${prefix}-age`}
         name="maxAgeDays"
@@ -57,6 +66,7 @@ export function OptionFields({
 
 export const readOptions = (form: FormData) => ({
   author: String(form.get("author") ?? "").trim(),
+  mine: form.get("mine") === "on",
   maxAgeDays: Number(form.get("maxAgeDays")),
   refreshHours: Number(form.get("refreshHours")),
 });

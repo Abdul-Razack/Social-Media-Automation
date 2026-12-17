@@ -162,6 +162,8 @@ export interface SourceOptions {
   author?: string;
   maxAgeDays: number;
   refreshHours: number;
+  /** This is the user's own work, so posts may say "I". */
+  mine?: boolean;
 }
 
 /** Where post ideas come from. The type is text, so a new kind of source needs no migration. */
@@ -206,6 +208,8 @@ export const items = pgTable(
     url: text("url").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     privacy: itemPrivacy("privacy").notNull().default("public"),
+    /** Too little text to write from, even after opening its link. */
+    thin: boolean("thin").notNull().default(false),
     /** The user asked never to post about this. */
     blocked: boolean("blocked").notNull().default(false),
     /** Set once a draft uses it. From then on its text no longer changes. */
@@ -221,5 +225,66 @@ export const items = pgTable(
       columns: [t.sourceId, t.userId],
       foreignColumns: [sources.id, sources.userId],
     }).onDelete("cascade"),
+  ],
+);
+
+/** How a user wants their posts written. The shape is checked by @social/content. */
+export const preferences = pgTable("preferences", {
+  userId: ownerId().primaryKey(),
+  values: jsonb("values").$type<Record<string, unknown>>().notNull(),
+  updatedAt: updatedAt(),
+});
+
+export const postStatus = pgEnum("post_status", ["draft", "awaiting_approval", "approved", "skipped"]);
+export const writingState = pgEnum("writing_state", ["writing", "ready", "failed"]);
+
+/** What a post was written from. A copy, so a post can be checked after its source is gone. */
+export interface PostSource {
+  kind: string;
+  title: string;
+  text: string;
+  url: string;
+  publishedAt: string | null;
+  mine: boolean;
+}
+
+export interface PostCard {
+  text: string;
+  name: string;
+  size: string;
+  background: string;
+  ink: string;
+  accent: string;
+}
+
+export const posts = pgTable(
+  "posts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: ownerId(),
+    /** Empty once its source is deleted. The post stays. */
+    itemId: uuid("item_id").references(() => items.id, { onDelete: "set null" }),
+    /** We picked the item, so we may swap it for another one if it can't be used. */
+    autoPicked: boolean("auto_picked").notNull(),
+    status: postStatus("status").notNull().default("draft"),
+    writing: writingState("writing").notNull().default("writing"),
+    /** Why it couldn't be written, in our own words. */
+    error: text("error"),
+    /** What the user asked to change in a rewrite. */
+    note: text("note"),
+    source: jsonb("source").$type<PostSource>(),
+    hooks: jsonb("hooks").$type<string[]>().notNull().default([]),
+    hook: text("hook").notNull().default(""),
+    body: text("body").notNull().default(""),
+    card: jsonb("card").$type<PostCard>(),
+    problems: jsonb("problems").$type<{ kind: string; found?: string }[]>().notNull().default([]),
+    /** The connection and model that wrote it. */
+    writtenBy: text("written_by"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("posts_user_id_created_at_idx").on(t.userId, t.createdAt),
+    index("posts_writing_idx").on(t.createdAt).where(sql`${t.writing} = 'writing'`),
   ],
 );

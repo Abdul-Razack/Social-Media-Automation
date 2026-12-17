@@ -1,3 +1,4 @@
+import type { PreferenceLimits, Preferences } from "@social/content/preferences";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -30,6 +31,7 @@ export interface Source {
   address: string;
   name: string;
   author?: string;
+  mine?: boolean;
   maxAgeDays: number;
   refreshHours: number;
   active: boolean;
@@ -61,6 +63,21 @@ export interface Item {
   publishedAt: string | null;
   blocked: boolean;
   usedAt: string | null;
+}
+
+export interface Post {
+  id: string;
+  writing: "writing" | "ready" | "failed";
+  error: string | null;
+  source: { title: string; url: string } | null;
+  hooks: string[];
+  hook: string;
+  body: string;
+  cardText: string | null;
+  problems: string[];
+  writtenBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** Reads from the backend as the signed-in visitor. Returns null when logged out. */
@@ -98,5 +115,17 @@ export async function getSources() {
 export async function getItems(query: { source?: string; page: number }) {
   const search = new URLSearchParams({ page: String(query.page), ...(query.source && { source: query.source }) });
   const data = await read<{ items: Item[]; hasMore: boolean }>(`/api/items?${search}`);
+  return data ?? redirect("/login");
+}
+
+export async function getPreferences() {
+  const data = await read<{ values: Preferences; saved: boolean; limits: PreferenceLimits }>("/api/preferences");
+  return data ?? redirect("/login");
+}
+
+export async function getPosts(page = 1) {
+  const data = await read<{ posts: Post[]; hasMore: boolean; unusedItems: number; maxBatch: number }>(
+    `/api/posts?page=${page}`,
+  );
   return data ?? redirect("/login");
 }

@@ -2,11 +2,11 @@
 
 Turns a user's work and the topics they follow into social media posts. The full plan is in [docs/KT.md](docs/KT.md).
 
-**Status:** steps 1 to 3 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. Topic search, drafts and publishing are not built yet.
+**Status:** steps 1 to 4 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Topic search, weekly approval and publishing are not built yet.
 
 ## Run it
 
-You need Node 22 or later, pnpm and Docker.
+You need Node 22 or later, pnpm, Docker and FFmpeg. Cards use the fonts on the computer, so install the Noto fonts for languages other than English.
 
 ```sh
 pnpm install
@@ -34,7 +34,9 @@ pnpm typecheck
 |---|---|
 | `apps/api` | Backend (`server.ts`) and timed jobs (`worker.ts`) |
 | `apps/dashboard` | Next.js dashboard. It passes `/api/*` to the backend |
+| `packages/content` | Writing style, prompts and checks |
 | `packages/db` | Tables and migrations |
+| `packages/media` | Quote cards and videos |
 | `packages/providers` | AI providers, one file each |
 | `packages/sources` | Source readers, one file each |
 | `packages/vault` | Encryption for keys and tokens |
@@ -56,6 +58,15 @@ Limits, refresh times, blocked sites and the rest are settings in `.env`. Each o
 User-typed addresses can't reach this computer or a private network. All reads must go through `safe-fetch.ts`, which does that check.
 
 To add a kind of source, write one file like `feed.ts`, then add it to `catalog.ts` and `index.ts`.
+
+## Drafts
+
+1. The user asks for drafts. The app picks the newest unused items, taking turns between sources.
+2. The worker opens the full article if the feed only gave a title, then asks the user's AI for a draft.
+3. Plain code checks it: length, phrases to avoid, client names, numbers and links that aren't in the source, the source link, and copied text. If something is wrong, the AI gets one more try. What's still wrong is shown to the user.
+4. The card and video are made. They're kept in `data/media`, can be deleted at any time, and are made again when needed.
+
+Client names are removed before anything is sent to the AI. Limits are `DRAFT_` and `MEDIA_` settings in `.env`.
 
 ## Master key
 

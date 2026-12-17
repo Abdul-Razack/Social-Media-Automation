@@ -1,0 +1,157 @@
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { ConnectionStore } from "../connections.ts";
+import type { DraftSetup } from "../draft-settings.ts";
+import { toCard, type PostStore } from "../posts.ts";
+import type { PreferenceStore } from "../preferences.ts";
+
+const PAGE_SIZE = 20;
+const idParams = z.object({ id: z.uuid() });
+const pageQuery = z.object({ page: z.coerce.number().int().min(1).max(1000).default(1) });
+
+const editBody = z.object({
+  hook: z.string().trim().max(1000, "That opening line is too long.").optional(),
+  body: z.string().trim().min(1, "The post can't be empty.").max(20_000, "That post is too long.").optional(),
+  cardText: z.string().trim().min(1, "Type something for the card.").max(200, "Use 200 characters or fewer.").optional(),
+});
+const rewriteBody = z.object({ note: z.string().trim().max(500, "Use 500 characters or fewer.").optional() });
+
+/** Each draft uses the user's AI key, so it's limited per user. */
+const perUserLimit = (max: number) => ({
+  config: {
+    rateLimit: {
+      max,
+      timeWindow: "1 minute",
+      // Runs after the login check, when the user is known.
+      hook: "preHandler" as const,
+      keyGenerator: (request: FastifyRequest) => `${request.routeOptions.url}:${request.user.id}`,
+    },
+  },
+});
+
+/** Sends a file, or the part of it a video player asks for. Safari plays nothing without that. */
+async function sendFile(request: FastifyRequest, reply: FastifyReply, path: string, type: string) {
+  const { size } = await stat(path);
+  // The address changes with the content, so the browser can keep it.
+  reply.type(type).header("cache-control", "private, max-age=86400").header("accept-ranges", "bytes");
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? "");
+  if (!range || (!range[1] && !range[2])) {
+    return reply.header("content-length", size).send(createReadStream(path));
+  }
+  const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+  if (start > end) return reply.status(416).header("content-range", `bytes */${size}`).send();
+  return reply
+    .status(206)
+    .header("content-range", `bytes ${start}-${end}/${size}`)
+    .header("content-length", end - start + 1)
+    .send(createReadStream(path, { start, end }));
+}
+
+/** Registered behind the login check in app.ts. */
+export function postRoutes(
+  app: FastifyInstance,
+  options: {
+    store: PostStore;
+    preferences: PreferenceStore;
+    connections: ConnectionStore;
+    setup: DraftSetup;
+    queue: (posts: { id: string; userId: string }[]) => Promise<void>;
+  },
+) {
+  const { store, preferences, setup } = options;
+  const { maxBatch } = setup.limits;
+  const countMessage = `Ask for 1 to ${maxBatch} drafts at a time.`;
+  const startBody = z.union([
+    z.object({ itemId: z.uuid() }),
+    z.object({
+      count: z.number(countMessage).int(countMessage).min(1, countMessage).max(maxBatch, countMessage),
+      sourceId: z.uuid().optional(),
+    }),
+  ], countMessage);
+
+  // Same answer for "not yours" and "doesn't exist", so IDs can't be probed.
+  const notFound = (reply: FastifyReply, thing = "draft") =>
+    reply.status(404).send({ message: `That ${thing} no longer exists.` });
+  const readId = (request: FastifyRequest) => idParams.safeParse(request.params).data?.id;
+
+  async function hasKey(userId: string) {
+    return (await options.connections.list(userId)).some((connection) => connection.type === "ai");
+  }
+  const needsKey = (reply: FastifyReply) => reply.status(409).send({ message: "Add an AI key first." });
+
+  /** If the queue is down, the worker still finds the post within a minute. */
+  async function enqueue(request: FastifyRequest, posts: { id: string }[]) {
+    await options
+      .queue(posts.map(({ id }) => ({ id, userId: request.user.id })))
+      .catch((error) => request.log.error({ err: error }, "Could not queue a draft"));
+  }
+
+  app.get("/api/preferences", async (request) => ({
+    ...(await preferences.get(request.user.id)),
+    limits: setup.preferenceLimits,
+  }));
+
+  app.put("/api/preferences", async (request) => ({
+    values: await preferences.save(request.user.id, request.body),
+  }));
+
+  app.get("/api/posts", async (request) => {
+    const { page } = pageQuery.parse(request.query);
+    return { ...(await store.list(request.user.id, { page, pageSize: PAGE_SIZE })), maxBatch };
+  });
+
+  app.post("/api/posts", perUserLimit(10), async (request, reply) => {
+    const input = startBody.parse(request.body);
+    if (!(await hasKey(request.user.id))) return needsKey(reply);
+    if ("itemId" in input) {
+      const post = await store.startFrom(request.user.id, input.itemId);
+      if (!post) return notFound(reply, "item");
+      await enqueue(request, [post]);
+      return reply.status(201).send({ posts: [post] });
+    }
+    const posts = await store.start(request.user.id, input);
+    await enqueue(request, posts);
+    return reply.status(201).send({ posts });
+  });
+
+  app.patch("/api/posts/:id", async (request, reply) => {
+    const id = readId(request);
+    const post = id && (await store.edit(request.user.id, id, editBody.parse(request.body)));
+    return post ? { post } : notFound(reply);
+  });
+
+  app.post("/api/posts/:id/rewrite", perUserLimit(10), async (request, reply) => {
+    const id = readId(request);
+    const { note } = rewriteBody.parse(request.body);
+    if (!(await hasKey(request.user.id))) return needsKey(reply);
+    const post = id && (await store.rewrite(request.user.id, id, note || null));
+    if (!post) return notFound(reply);
+    await enqueue(request, [post]);
+    return { post };
+  });
+
+  app.delete("/api/posts/:id", async (request, reply) => {
+    const id = readId(request);
+    if (!id || !(await store.remove(request.user.id, id))) return notFound(reply);
+    return reply.status(204).send();
+  });
+
+  async function findCard(request: FastifyRequest) {
+    const id = readId(request);
+    const post = id ? await store.find(request.user.id, id) : null;
+    return post?.card ? toCard(post.card) : null;
+  }
+
+  app.get("/api/posts/:id/card.jpg", async (request, reply) => {
+    const card = await findCard(request);
+    return card ? sendFile(request, reply, await setup.media.card(card), "image/jpeg") : notFound(reply);
+  });
+
+  app.get("/api/posts/:id/video.mp4", async (request, reply) => {
+    const card = await findCard(request);
+    return card ? sendFile(request, reply, await setup.media.video(card), "video/mp4") : notFound(reply);
+  });
+}
