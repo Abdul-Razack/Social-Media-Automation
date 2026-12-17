@@ -10,7 +10,15 @@ const upcoming = [
 
 export default async function OverviewPage() {
   const [user, connections] = await Promise.all([requireUser(), getConnections()]);
-  const hasKey = connections.length > 0;
+  const working = connections.filter((connection) => connection.status === "working").length;
+  const keyStatus =
+    connections.length === 0
+      ? "Writes your drafts"
+      : working === 0
+        ? "Saved, but not working yet"
+        : working === 1
+          ? "Working. Add a second key as a backup"
+          : "Working, with a backup";
 
   return (
     <>
@@ -21,9 +29,9 @@ export default async function OverviewPage() {
       <ol className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
         <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4">
           <span className="font-medium">Add your AI key</span>
-          <span className="text-sm text-muted">{hasKey ? "Done" : "Writes your drafts"}</span>
+          <span className="text-sm text-muted">{keyStatus}</span>
           <Link href="/connections" className="ml-auto text-sm text-accent underline underline-offset-4">
-            {hasKey ? "View connections" : "Add a key"}
+            {connections.length > 0 ? "View connections" : "Add a key"}
           </Link>
         </li>
         {upcoming.map((step) => (

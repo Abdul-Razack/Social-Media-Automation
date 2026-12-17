@@ -1,6 +1,7 @@
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { sql, type Db } from "@social/db";
+import { createAiClients, type AiClients } from "@social/providers";
 import type { Vault } from "@social/vault";
 import { fromNodeHeaders } from "better-auth/node";
 import Fastify, { type FastifyServerOptions } from "fastify";
@@ -10,6 +11,7 @@ import { createConnectionStore } from "./connections.ts";
 import type { Mailer } from "./mailer.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { connectionRoutes } from "./routes/connections.ts";
+import { createWriter } from "./writer.ts";
 
 export interface SignedInUser {
   id: string;
@@ -29,6 +31,8 @@ export interface AppOptions {
   db: Db;
   vault: Vault;
   mailer: Mailer;
+  /** Tests pass fakes here. */
+  aiClients?: AiClients;
   appUrl: string;
   sessionSecret: string;
   rateLimit?: boolean;
@@ -92,7 +96,13 @@ export async function buildApp(options: AppOptions) {
     });
 
     secured.get("/api/me", async (request) => ({ user: request.user }));
-    connectionRoutes(secured, { store: createConnectionStore(options.db, options.vault) });
+    const store = createConnectionStore(options.db, options.vault);
+    const writer = createWriter({
+      store,
+      clients: options.aiClients ?? createAiClients(),
+      onFailure: (details) => app.log.warn(details, "An AI connection failed"),
+    });
+    connectionRoutes(secured, { store, writer });
   });
 
   return app;

@@ -1,12 +1,15 @@
 import {
   bigint,
   boolean,
+  foreignKey,
   index,
   integer,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -116,10 +119,36 @@ export const connections = pgTable(
     /** Last 4 characters, the only part ever shown again. */
     secretHint: text("secret_hint").notNull(),
     status: connectionStatus("status").notNull().default("untested"),
+    /** Why the last call failed, as a short code. Never the provider's own text. */
+    lastError: text("last_error"),
     lastTestedAt: timestamp("last_tested_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("connections_user_id_idx").on(t.userId)],
+  (t) => [
+    index("connections_user_id_idx").on(t.userId),
+    unique("connections_id_user_id_key").on(t.id, t.userId),
+  ],
+);
+
+export const aiTask = pgEnum("ai_task", ["write"]);
+
+/** The order a user's AI connections are tried for each task. Position 0 goes first. */
+export const aiRoutes = pgTable(
+  "ai_routes",
+  {
+    userId: ownerId(),
+    task: aiTask("task").notNull(),
+    connectionId: uuid("connection_id").notNull(),
+    position: integer("position").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.task, t.connectionId] }),
+    // Covers both columns, so a route can never point at another user's connection.
+    foreignKey({
+      columns: [t.connectionId, t.userId],
+      foreignColumns: [connections.id, connections.userId],
+    }).onDelete("cascade"),
+  ],
 );

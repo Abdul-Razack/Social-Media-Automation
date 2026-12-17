@@ -1,49 +1,53 @@
 "use client";
 
+import { findProvider } from "@social/providers/catalog";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Button, Notice } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { providerName } from "@/lib/providers";
 import type { Connection } from "@/lib/server";
 
-const statusText = { untested: "Not tested", working: "Working", failed: "Not working" };
+const statuses = {
+  untested: { text: "Not tested", style: "text-muted" },
+  working: { text: "Working", style: "text-accent" },
+  failed: { text: "Not working", style: "text-danger" },
+};
 
-export function ConnectionList({
-  connections,
-  timeZone,
-}: {
-  connections: Connection[];
-  timeZone: string;
-}) {
+/** A good key can still hit a limit or an outage, so don't call it working then. */
+const statusOf = ({ status, problem }: Connection) =>
+  status === "working" && problem ? { text: "Having trouble", style: "text-danger" } : statuses[status];
+
+const linkStyles = "py-2 text-sm underline underline-offset-4 disabled:opacity-60";
+
+const readable = (error: unknown) =>
+  error instanceof ApiError ? error.message : "Something went wrong. Try again.";
+
+export function ConnectionList({ connections }: { connections: Connection[] }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<Connection | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  /** Runs one action at a time. `name` says which button is busy. */
+  async function run(name: string, action: () => Promise<unknown>) {
+    setBusy(name);
+    setError(null);
+    try {
+      await action();
+      router.refresh();
+    } catch (caught) {
+      setError(readable(caught));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   function askToDelete(connection: Connection) {
     setTarget(connection);
     setError(null);
     dialog.current?.showModal();
   }
-
-  async function confirmDelete() {
-    if (!target) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api("DELETE", `/api/connections/${target.id}`);
-      dialog.current?.close();
-      router.refresh();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Couldn't delete it. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone });
 
   if (connections.length === 0) {
     return (
@@ -54,33 +58,66 @@ export function ConnectionList({
   }
 
   return (
-    <>
-      <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-        {connections.map((connection) => (
-          <li key={connection.id} className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-            <div className="grid min-w-0 flex-1 basis-48">
-              <span className="truncate font-medium">{connection.label}</span>
-              <span className="text-sm text-muted">
-                {providerName(connection.provider)} · Added {date.format(new Date(connection.createdAt))}
-              </span>
-            </div>
-            <span className="font-mono text-sm">
-              <span className="sr-only">Key ending in </span>
-              <span aria-hidden>••••</span>
-              {connection.secretHint}
-            </span>
-            <span className="text-sm text-muted">{statusText[connection.status]}</span>
-            <button
-              type="button"
-              onClick={() => askToDelete(connection)}
-              aria-label={`Delete ${connection.label}`}
-              className="py-2 text-sm text-danger underline underline-offset-4"
-            >
-              Delete
-            </button>
-          </li>
-        ))}
-      </ul>
+    <div className="grid gap-3">
+      {error && !dialog.current?.open && <Notice tone="error">{error}</Notice>}
+      <ol className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+        {connections.map((connection, index) => {
+          const { id, label } = connection;
+          const provider = findProvider(connection.provider);
+          const status = statusOf(connection);
+          return (
+            <li key={id} className="grid gap-1 px-4 py-3">
+              <div className="flex flex-wrap items-baseline gap-x-3">
+                <span className="min-w-0 truncate font-medium">{label}</span>
+                <span className="text-sm text-muted">{index === 0 ? "Used first" : `Backup ${index}`}</span>
+                <span className={`ml-auto text-sm font-medium ${status.style}`}>{status.text}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4">
+                <span className="text-sm text-muted">
+                  {provider ? `${provider.name} · ${provider.modelName}` : connection.provider}
+                </span>
+                <span className="font-mono text-sm">
+                  <span className="sr-only">Key ending in </span>
+                  <span aria-hidden>••••</span>
+                  {connection.secretHint}
+                </span>
+                <div className="ml-auto flex gap-4">
+                  {index > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => run(`first:${id}`, () => api("POST", `/api/connections/${id}/use-first`, {}))}
+                      aria-label={`Use ${label} first`}
+                      className={linkStyles}
+                    >
+                      Use first
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => run(`test:${id}`, () => api("POST", `/api/connections/${id}/test`, {}))}
+                    aria-label={`Test ${label}`}
+                    className={linkStyles}
+                  >
+                    {busy === `test:${id}` ? "Testing…" : "Test"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => askToDelete(connection)}
+                    aria-label={`Delete ${label}`}
+                    className={`${linkStyles} text-danger`}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+              {connection.problem && <p className="text-sm text-danger">{connection.problem}</p>}
+            </li>
+          );
+        })}
+      </ol>
 
       <dialog
         ref={dialog}
@@ -99,12 +136,22 @@ export function ConnectionList({
             <Button variant="quiet" onClick={() => dialog.current?.close()}>
               Keep it
             </Button>
-            <Button variant="danger" onClick={confirmDelete} disabled={busy}>
-              {busy ? "Deleting…" : "Delete key"}
+            <Button
+              variant="danger"
+              disabled={busy !== null}
+              onClick={() =>
+                target &&
+                run("delete", async () => {
+                  await api("DELETE", `/api/connections/${target.id}`);
+                  dialog.current?.close();
+                })
+              }
+            >
+              {busy === "delete" ? "Deleting…" : "Delete key"}
             </Button>
           </div>
         </div>
       </dialog>
-    </>
+    </div>
   );
 }

@@ -18,6 +18,8 @@ export interface Connection {
   label: string;
   secretHint: string;
   status: "untested" | "working" | "failed";
+  /** Why the last call failed, in plain words. */
+  problem: string | null;
   createdAt: string;
 }
 

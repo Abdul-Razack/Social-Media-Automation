@@ -1,0 +1,11 @@
+{
+  "name": "@social/providers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./catalog": "./src/catalog.ts"
+  },
+  "scripts": { "test": "vitest run", "typecheck": "tsc -p ." }
+}

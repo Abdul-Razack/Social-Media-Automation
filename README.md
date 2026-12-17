@@ -2,7 +2,7 @@
 
 Turns a user's work and the topics they follow into social media posts. The full plan is in [docs/KT.md](docs/KT.md).
 
-**Status:** step 1 of the build plan. Accounts, separate data per user, and the encrypted vault work. AI keys can be saved but not tested or used yet.
+**Status:** steps 1 and 2 of the build plan. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. Sources, drafts and publishing are not built yet.
 
 ## Run it
 
@@ -35,9 +35,16 @@ pnpm typecheck
 | `apps/api` | Backend (`server.ts`) and timed jobs (`worker.ts`) |
 | `apps/dashboard` | Next.js dashboard. It passes `/api/*` to the backend |
 | `packages/db` | Tables and migrations |
+| `packages/providers` | AI providers, one file each |
 | `packages/vault` | Encryption for keys and tokens |
 
 To change a table, edit `packages/db/src/schema.ts`, run `pnpm db:generate`, then `pnpm db:migrate`.
+
+## AI providers
+
+Models are set in `packages/providers/src/catalog.ts`. Providers retire models often. If users see "The provider no longer offers the model we use", update the model there.
+
+To add a provider, write one file like `groq.ts`, then add it to `catalog.ts` and `index.ts`.
 
 ## Master key
 

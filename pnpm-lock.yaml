@@ -190,6 +190,9 @@ importers:
       '@social/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@social/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
       '@social/vault':
         specifier: workspace:*
         version: link:../../packages/vault
@@ -221,6 +224,9 @@ importers:
 
   apps/dashboard:
     dependencies:
+      '@social/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
       next:
         specifier: ^16.5.2
         version: 16.5.2(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -262,6 +268,8 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
+
+  packages/providers: {}
 
   packages/vault: {}
 

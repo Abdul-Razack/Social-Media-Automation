@@ -65,7 +65,7 @@ The backend runs every stage as queued jobs. Every record belongs to one user, a
 | Queue and timed jobs | BullMQ with Redis | Needs a process that is always running |
 | GitHub source | GitHub App with Octokit | The user chooses which repos it can see |
 | Internet source | RSS parser, page fetch with Readability, a search API adapter | The search provider is not chosen yet |
-| AI text | Adapters for Gemini first, then Claude, OpenAI, Groq and compatible URLs | User's own key |
+| AI text | Adapters for Gemini and Groq. Claude, OpenAI and compatible URLs can follow | User's own key |
 | Publishing: LinkedIn | Buffer API | Buffer publishes at the planned time |
 | Publishing: other platforms | One direct adapter per platform, using official APIs | Our own queue publishes at the planned time |
 | Quote cards | HTML/CSS templates rendered by Playwright or Satori | |
@@ -90,7 +90,8 @@ n8n and Remotion are removed from the plan. They add work without helping the fi
 | Telegram | Opens the bot and presses Start | The product's bot, with a chat link per user |
 
 - A user can save several connections of each type, each with a label, status and last test result.
-- Routing decides which AI connection handles which task, with a fallback if the first one fails.
+- AI connections are used in the order the user chooses. If one fails, the next one takes over.
+- **Gemini's free plan lets Google use what is sent to improve its products** ([pricing page](https://ai.google.dev/gemini-api/docs/pricing), checked Dec 17, 2026). The app shows this when a user adds a Gemini key. Private repo content should not be sent through a free Gemini key.
 - **Buffer personal keys are only for the key owner's own use.** Buffer's docs say apps used by other people should use OAuth.
 - **LinkedIn has no "bring your own developer app" option.** Its terms say not to require users to get their own credentials, and not to share client secrets. See section 8.
 - A hosted product cannot reach Ollama running on a user's PC. Ollama only works if the product is self-hosted or the model has a public URL.
@@ -170,7 +171,7 @@ Every table except `users` carries a user ID.
 |---|---|
 | `users` | Login, time zone, plan (everyone starts on "free") |
 | `connections` | Type (ai, search, platform, source, messaging), provider, label, encrypted secret, expiry, status, last tested |
-| `ai_routes` | Which AI connection handles each task, and the fallback |
+| `ai_routes` | The order AI connections are tried for each task |
 | `sources` | Type, settings, last fetched |
 | `items` | Source, title, text, link, date, privacy level, used flag |
 | `preferences` | Tone, style, banned phrases, client names, writing examples |
@@ -284,6 +285,8 @@ Checked on Dec 17, 2026. These platforms connect directly, without Buffer.
 - Deleting an account removes the user's data, keys and tokens.
 
 ## 11. Build plan
+
+**Progress:** steps 1 and 2 are built. Step 2 still needs a check with two real keys.
 
 Finish each step on real data before starting the next. The first KT's week estimates are removed because the scope has changed. Estimate again once step 1 is planned in detail.
 
