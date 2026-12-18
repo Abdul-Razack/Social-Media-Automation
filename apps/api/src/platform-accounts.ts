@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, eq, gt, notInArray, schema, sql, type Db } from "@social/db";
 import {
-  PLATFORM_ERROR_MESSAGES, PlatformError, type GatewayId, type Identity, type PlatformErrorKind, type Tokens,
+  GATEWAYS, PLATFORM_ERROR_MESSAGES, PlatformError, type GatewayId, type Identity, type PlatformErrorKind, type Tokens,
 } from "@social/platforms";
 import type { Vault } from "@social/vault";
 import { secretContext } from "./connections.ts";
@@ -14,6 +14,7 @@ type Options = Account["options"];
 
 /** Renewed a little early, so it doesn't run out halfway through a post. */
 const RENEW_EARLY_MS = 5 * 60_000;
+const RENEWED_BY_HAND: string[] = GATEWAYS.filter((gateway) => "renewedByHand" in gateway).map(({ id }) => id);
 const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
 const random = () => randomBytes(32).toString("base64url");
 
@@ -127,8 +128,10 @@ export function createAccountStore({ db, vault, setup }: { db: Db; vault: Vault;
           .orderBy(asc(connections.createdAt)),
         db.select().from(accounts).where(eq(accounts.userId, userId)).orderBy(asc(accounts.createdAt), asc(accounts.name)),
       ]);
-      return rows.map(({ id, provider, label, secretHint, status, lastError }) => ({
+      return rows.map(({ id, provider, label, secretHint, status, lastError, expiresAt }) => ({
         id, gateway: provider, label, secretHint, status,
+        // Only where the user has to connect again by hand. Elsewhere it renews by itself.
+        reconnectBy: RENEWED_BY_HAND.includes(provider) ? expiresAt : null,
         problem: lastError ? (PLATFORM_ERROR_MESSAGES[lastError as PlatformErrorKind] ?? null) : null,
         accounts: found.filter((account) => account.connectionId === id).map(toPublic),
       }));

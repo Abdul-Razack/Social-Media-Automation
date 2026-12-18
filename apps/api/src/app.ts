@@ -27,10 +27,12 @@ import { planRoutes } from "./routes/plan.ts";
 import { mediaRoute, postRoutes } from "./routes/posts.ts";
 import { reviewRoutes } from "./routes/review.ts";
 import { scheduleRoutes } from "./routes/schedule.ts";
+import { githubTokenRoutes } from "./routes/github-token.ts";
 import { sourceRoutes } from "./routes/sources.ts";
 import { createSchedule } from "./schedule.ts";
 import type { SourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
+import { createGithubTokenStore } from "./github-tokens.ts";
 import { createTelegramLinks } from "./telegram-links.ts";
 import { createWriter } from "./writer.ts";
 
@@ -54,6 +56,8 @@ export interface AppOptions {
   mailer: Mailer;
   /** Tests pass fakes here. */
   aiClients?: AiClients;
+  /** Tests pass a fake GitHub here, for checking a user's own token. */
+  githubFetch?: typeof fetch;
   sources: SourceSetup;
   drafts: DraftSetup;
   reviews: ReviewLimits;
@@ -144,10 +148,14 @@ export async function buildApp(options: AppOptions) {
       onFailure: (details) => app.log.warn(details, "An AI connection failed"),
     });
     connectionRoutes(secured, { store, writer });
+    const githubTokens = createGithubTokenStore({
+      db: options.db, vault: options.vault, apiUrl: options.sources.githubApiUrl, fetch: options.githubFetch,
+    });
     sourceRoutes(secured, {
-      store: createSourceStore({ db: options.db, ...options.sources }),
+      store: createSourceStore({ db: options.db, ...options.sources, githubToken: githubTokens.get }),
       limits: options.sources.limits,
     });
+    githubTokenRoutes(secured, { store: githubTokens });
     accountRoutes(secured, { store: accounts, plan: schedule.planNow });
     const plans = createPlanStore({ db: options.db, schedule, limits: options.plans });
     const reviews = createReviewStore({ db: options.db, posts, limits: options.reviews, plans });

@@ -2,41 +2,65 @@
 
 :root {
   color-scheme: light dark;
-  --canvas: light-dark(#f6f7f4, #121512);
-  --surface: light-dark(#ffffff, #1a1e1a);
-  --line: light-dark(#dfe3da, #2e342e);
-  --ink: light-dark(#1a211b, #e8ece6);
-  --muted: light-dark(#5b665c, #9aa59b);
-  --accent: light-dark(#1f6b45, #6fcf9a);
-  --on-accent: light-dark(#ffffff, #0f1a13);
-  --accent-soft: light-dark(#e4f1e9, #1f3227);
-  --danger: light-dark(#b3261e, #ff9a91);
-  --danger-soft: light-dark(#fcebe9, #3a1f1d);
+  --canvas: light-dark(#f7f7f9, #0e0f13);
+  --surface: light-dark(#ffffff, #16171c);
+  --subtle: light-dark(#f3f3f7, #1d1e25);
+  --line: light-dark(#e6e6ec, #2a2b34);
+  --ink: light-dark(#17171c, #ececf1);
+  --muted: light-dark(#686876, #9c9cab);
+  --accent: light-dark(#4f46e5, #8c86ff);
+  --accent-strong: light-dark(#4338ca, #a6a1ff);
+  --on-accent: light-dark(#ffffff, #0e0f13);
+  --accent-soft: light-dark(#eef0ff, #23224a);
+  --danger: light-dark(#c42b2b, #ff8f8f);
+  --danger-soft: light-dark(#fdeeee, #3a1d20);
+  --success: light-dark(#157a3d, #5fd38e);
+  --success-soft: light-dark(#e8f7ee, #15301f);
+  --warning: light-dark(#a8540a, #f4b55e);
+  --warning-soft: light-dark(#fdf3e4, #3a2a14);
 }
 
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
   --color-line: var(--line);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
   --color-on-accent: var(--on-accent);
   --color-accent-soft: var(--accent-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
-  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --font-sans: "Inter", "Inter Variable", ui-sans-serif, system-ui, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  --shadow-card: 0 1px 2px rgb(16 16 24 / 0.04), 0 1px 3px rgb(16 16 24 / 0.06);
+  --shadow-lift: 0 4px 12px rgb(16 16 24 / 0.08), 0 1px 3px rgb(16 16 24 / 0.06);
 }
 
 @layer base {
   body {
     @apply bg-canvas text-ink antialiased;
+    font-feature-settings: "cv11", "ss01";
   }
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
-  button:not(:disabled) {
+  button:not(:disabled),
+  summary {
     cursor: pointer;
+  }
+  dialog::backdrop {
+    background: rgb(10 10 20 / 0.45);
+    backdrop-filter: blur(2px);
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--accent);
   }
 }

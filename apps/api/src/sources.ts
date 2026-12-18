@@ -65,18 +65,38 @@ export interface SourceChanges {
 }
 
 /** Every function a user can reach needs their ID, so no query can run without an owner. */
-export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnySource; limits: SourceLimits }) {
+export function createSourceStore({
+  db,
+  read,
+  limits,
+  githubToken,
+}: {
+  db: Db;
+  read: ReadAnySource;
+  limits: SourceLimits;
+  /** The user's own GitHub token, if they saved one. Without it the server's token is used. */
+  githubToken?: (userId: string) => Promise<string | undefined>;
+}) {
   const owned = (userId: string, id: string) => and(eq(sources.id, id), eq(sources.userId, userId));
 
   const find = async (userId: string, id: string) =>
     (await db.select().from(sources).where(owned(userId, id)))[0] ?? null;
 
-  const readNow = (type: string, address: string, options: Options) =>
+  const readNow = async (userId: string, type: string, address: string, options: Options) =>
     read(
       type as SourceType,
       { address, author: options.author, maxAgeDays: options.maxAgeDays },
-      { signal: AbortSignal.timeout(limits.readTimeoutMs) },
+      {
+        signal: AbortSignal.timeout(limits.readTimeoutMs),
+        githubToken: type === "github" ? await githubToken?.(userId) : undefined,
+      },
     );
+
+  /** Whether a repo is private is learned on each read, as its owner can change it. */
+  function withPrivacy(options: Options, isPrivate: boolean | undefined): Options {
+    const { private: _, ...rest } = options;
+    return isPrivate ? { ...rest, private: true } : rest;
+  }
 
   const nextFetch = (options: Options) => new Date(Date.now() + options.refreshHours * HOUR);
 
@@ -135,9 +155,10 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
     const source = await find(userId, id);
     if (!source) return null;
     let found: SourceItem[] = [];
+    let isPrivate: boolean | undefined;
     let problem: SourceErrorKind | null = null;
     try {
-      found = (await readNow(source.type, source.address, source.options)).items;
+      ({ items: found, private: isPrivate } = await readNow(userId, source.type, source.address, source.options));
     } catch (error) {
       if (!(error instanceof SourceError)) throw error;
       problem = error.kind;
@@ -156,7 +177,12 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
         .set(
           problem
             ? { lastError: problem, nextFetchAt: nextAfterFailure(current.options, problem) }
-            : { lastError: null, lastFetchedAt: new Date(), nextFetchAt: nextFetch(current.options) },
+            : {
+                options: withPrivacy(current.options, isPrivate),
+                lastError: null,
+                lastFetchedAt: new Date(),
+                nextFetchAt: nextFetch(current.options),
+              },
         )
         .where(owned(userId, id))
         .returning();
@@ -199,7 +225,7 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
         maxAgeDays: input.maxAgeDays ?? limits.maxAgeDays.default,
         refreshHours: input.refreshHours ?? limits.refreshHours.default,
       };
-      const result = await readNow(input.type, input.address, options);
+      const result = await readNow(userId, input.type, input.address, options);
       if (result.address.length > MAX_ADDRESS_LENGTH) throw new SourceError("bad_address");
 
       const created = await db.transaction(async (tx) => {
@@ -213,7 +239,7 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
             type: input.type,
             address: result.address,
             name: result.name,
-            options,
+            options: withPrivacy(options, result.private),
             lastFetchedAt: new Date(),
             nextFetchAt: nextFetch(options),
           })
@@ -232,17 +258,19 @@ export function createSourceStore({ db, read, limits }: { db: Db; read: ReadAnyS
     async update(userId: string, id: string, changes: SourceChanges) {
       const source = await find(userId, id);
       if (!source) return null;
-      const options: Options = {
+      let options: Options = {
         maxAgeDays: changes.maxAgeDays ?? source.options.maxAgeDays,
         refreshHours: changes.refreshHours ?? source.options.refreshHours,
       };
       if (changes.mine ?? source.options.mine) options.mine = true;
+      if (source.options.private) options.private = true;
       const author = changes.author === undefined ? source.options.author : changes.author;
       if (source.type === "github" && author) options.author = author;
 
       const collectsDifferently =
         options.author !== source.options.author || options.maxAgeDays !== source.options.maxAgeDays;
-      const result = collectsDifferently ? await readNow(source.type, source.address, options) : null;
+      const result = collectsDifferently ? await readNow(userId, source.type, source.address, options) : null;
+      if (result) options = withPrivacy(options, result.private);
 
       const updated = await db.transaction(async (tx) => {
         if (!(await lock(tx, userId, id))) return null;

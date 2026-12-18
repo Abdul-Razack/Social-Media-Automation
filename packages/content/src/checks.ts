@@ -70,9 +70,10 @@ export function checkPost(
 
   const links = (everything.match(LINK) ?? []).map(trimLink);
   for (const link of new Set(links)) {
-    if (link !== trimLink(material.url)) problems.push({ kind: "unknown_link", found: link });
+    // A private repo's link is no use to readers, so no link at all is expected.
+    if (material.private || link !== trimLink(material.url)) problems.push({ kind: "unknown_link", found: link });
   }
-  if (!text.includes(material.url)) problems.push({ kind: "missing_credit" });
+  if (!material.private && !text.includes(material.url)) problems.push({ kind: "missing_credit" });
 
   // Repeating your own words is fine.
   if (!material.mine) {

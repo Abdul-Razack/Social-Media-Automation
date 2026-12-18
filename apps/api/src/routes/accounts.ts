@@ -102,7 +102,7 @@ export function signInCallbackRoute(
     reply.header("cache-control", "no-store");
     const gateway = gatewayParams.safeParse(request.params).data?.gateway;
     const back = (result: string) =>
-      reply.redirect(`${appUrl}/connections?${new URLSearchParams({ ...(gateway && { gateway }), result })}`);
+      reply.redirect(`${appUrl}/settings/accounts?${new URLSearchParams({ ...(gateway && { gateway }), result })}`);
     const user = await userOf(request);
     if (!user) return reply.redirect(`${appUrl}/login`);
     const query = callbackQuery.safeParse(request.query).data;

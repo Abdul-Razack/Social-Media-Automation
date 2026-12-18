@@ -190,7 +190,7 @@ export function createReviewStore(options: { db: Db; posts: PostStore; limits: R
             .set({ status: "awaiting_approval" })
             .where(and(mine, eq(posts.writing, "ready"), inArray(posts.status, ["draft", "awaiting_approval"])))
             .returning({ id: posts.id });
-          // Failed and slow ones stay on the Drafts page, where they can be tried again.
+          // Failed and slow ones stay on the Posts page, where they can be tried again.
           const left = await tx
             .update(posts)
             .set({ reviewId: null })

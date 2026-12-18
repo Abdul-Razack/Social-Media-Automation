@@ -23,9 +23,21 @@ export function createSourceReader(options: { fetch: SafeFetch; settings: Source
   return async (
     type: SourceType,
     config: SourceConfig,
-    { signal, now = new Date() }: { signal?: AbortSignal; now?: Date } = {},
+    {
+      signal,
+      now = new Date(),
+      githubToken,
+    }: {
+      signal?: AbortSignal;
+      now?: Date;
+      /** The user's own GitHub token, used instead of the server's. */
+      githubToken?: string;
+    } = {},
   ): Promise<SourceResult> => {
-    const result = await readers[type](config, { ...options, signal, now });
+    const settings = githubToken ? { ...options.settings, githubToken } : options.settings;
+    const result = await readers[type](config, {
+      fetch: options.fetch, settings, signal, now, allowPrivate: Boolean(githubToken),
+    });
     const seen = new Set<string>();
     return {
       ...result,

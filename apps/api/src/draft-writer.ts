@@ -43,6 +43,7 @@ export function createDraftWriter(options: {
     return {
       kind: item.kind, title: item.title, text, url: item.url,
       publishedAt: item.publishedAt?.toISOString() ?? null, mine: item.mine,
+      ...(item.private && { private: true }),
     };
   }
 

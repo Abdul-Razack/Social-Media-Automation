@@ -370,7 +370,7 @@ describe("telegram", () => {
     const post = await addPost({ status: "awaiting_approval", body: "word ".repeat(900) });
     await sendAll();
     expect(chat.sent.at(-1)!.text.length).toBeLessThanOrEqual(4096);
-    expect(chat.sent.at(-1)!.text).toMatch(/approve it here: https:\/\/app\.test\/review$/);
+    expect(chat.sent.at(-1)!.text).toMatch(/approve it here: https:\/\/app\.test\/posts$/);
     expect(chat.sent.at(-1)!.buttons).toBeUndefined();
     await press("all");
     expect((await reload(post.id)).status).toBe("awaiting_approval");
@@ -436,7 +436,7 @@ it("runs a whole review through the real queue, by email and Telegram", async ()
   });
   try {
     await expect.poll(() => t.emails.length, { timeout: 10_000 }).toBe(1);
-    expect(t.emails[0]!).toMatchObject({ to: "asha@example.com", text: expect.stringMatching(/1 post is waiting[\s\S]*app\.test\/review/) });
+    expect(t.emails[0]!).toMatchObject({ to: "asha@example.com", text: expect.stringMatching(/1 post is waiting[\s\S]*app\.test\/posts/) });
     await expect.poll(() => chat.sent.some((m) => m.chatId === "777" && m.text.startsWith("Opening.")), { timeout: 10_000 }).toBe(true);
   } finally {
     await queue.queue.obliterate({ force: true });

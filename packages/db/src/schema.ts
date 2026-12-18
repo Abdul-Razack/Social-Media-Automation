@@ -214,6 +214,8 @@ export interface SourceOptions {
   refreshHours: number;
   /** This is the user's own work, so posts may say "I". */
   mine?: boolean;
+  /** A private GitHub repo, read with the user's own token. Set from each read. */
+  private?: boolean;
 }
 
 /** Where post ideas come from. The type is text, so a new kind of source needs no migration. */
@@ -334,6 +336,8 @@ export interface PostSource {
   url: string;
   publishedAt: string | null;
   mine: boolean;
+  /** From a private repo: the post gets no link. */
+  private?: boolean;
 }
 
 export interface PostCard {

@@ -176,8 +176,20 @@ describe("github", () => {
 
   it("refuses a private repo, even when the server token can open it", async () => {
     const web = fakeWeb({ ...pages, [api]: { ...repo, private: true } });
-    expect(await kindOf(web.read("github", config, { now: NOW }))).toBe("not_found");
+    expect(await kindOf(web.read("github", config, { now: NOW }))).toBe("repo_not_found");
     expect(web.calls).toHaveLength(1);
+  });
+
+  it("reads a private repo with the user's own token, and says it's private", async () => {
+    const web = fakeWeb({ ...pages, [api]: { ...repo, private: true } });
+    const result = await web.read("github", config, { now: NOW, githubToken: "users-own-token" });
+    expect(result.private).toBe(true);
+    expect(result.items.length).toBeGreaterThan(0);
+  });
+
+  it("gives the same answer for a missing repo as for a private one", async () => {
+    expect(await kindOf(fakeWeb({}).read("github", config, { now: NOW }))).toBe("repo_not_found");
+    expect((await fakeWeb(pages).read("github", config, { now: NOW, githubToken: "t" })).private).toBeUndefined();
   });
 
   it("recognises GitHub's hourly limit", async () => {

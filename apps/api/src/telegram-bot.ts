@@ -63,7 +63,7 @@ export function createTelegramBot(options: {
     const full = `${composePost(post)}\n\n----------\n${details}`;
     if (full.length > MAX_MESSAGE_LENGTH) {
       // Nobody should approve a post they can only see part of.
-      const note = `\n\nThis post is too long for Telegram. Read and approve it here: ${options.appUrl}/review`;
+      const note = `\n\nThis post is too long for Telegram. Read and approve it here: ${options.appUrl}/posts`;
       const message = await telegram.sendMessage(chatId, `${full.slice(0, MAX_MESSAGE_LENGTH - note.length - 1)}…${note}`);
       await remember(userId, message, post, "long");
     } else {

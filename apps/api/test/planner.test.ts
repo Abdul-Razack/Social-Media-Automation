@@ -361,6 +361,28 @@ describe("alerts", () => {
     expect((await noticesOf()).map(({ text }) => text)).toEqual(["2 drafts for your plan failed. Your AI key has no credit left. We try again every day."]);
   });
 
+  it("warns a week before a LinkedIn connection runs out, once, and again after connecting again", async () => {
+    const connection = (provider: string, expiresAt: Date) =>
+      t.db.insert(schema.connections).values({
+        id: randomUUID(), userId: asha.id, type: "platform", provider, label: "Asha K", encryptedSecret: "x", secretHint: "", expiresAt,
+      }).returning();
+    const [linkedin] = await connection("linkedin", new Date(THURSDAY.getTime() + 10 * DAY));
+    // Google renews by itself, so its short-lived access is no news.
+    await connection("google", new Date(THURSDAY.getTime() + HOUR));
+    await planner.alertExpiring(THURSDAY);
+    expect(await noticesOf()).toHaveLength(0);
+    const weekBefore = new Date(THURSDAY.getTime() + 4 * DAY);
+    await planner.alertExpiring(weekBefore);
+    await planner.alertExpiring(new Date(weekBefore.getTime() + HOUR));
+    const [notice, ...more] = await noticesOf();
+    expect(more).toEqual([]);
+    expect(notice).toMatchObject({ title: "Connect LinkedIn again soon", path: "/settings/accounts" });
+    expect(notice!.text).toContain("LinkedIn (Asha K) stops working on Sun 27 Dec, 12:00.");
+    await t.db.update(schema.connections).set({ expiresAt: new Date(THURSDAY.getTime() + 60 * DAY) }).where(eq(schema.connections.id, linkedin!.id));
+    await planner.alertExpiring(new Date(THURSDAY.getTime() + 54 * DAY));
+    expect(await noticesOf()).toHaveLength(2);
+  });
+
   it("tries failed drafts again with fresh items the next day", async () => {
     await addKey();
     await addSource("github", 9);

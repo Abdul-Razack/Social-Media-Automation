@@ -27,6 +27,7 @@ import { createSchedule } from "./schedule.ts";
 import { startSourceJobs } from "./source-jobs.ts";
 import { createSourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
+import { createGithubTokenStore } from "./github-tokens.ts";
 import { createTelegramBot, startTelegramPolling } from "./telegram-bot.ts";
 import { createTelegramLinks } from "./telegram-links.ts";
 import { createWriter } from "./writer.ts";
@@ -85,7 +86,11 @@ const jobs: { stop: () => Promise<void> }[] = await Promise.all([
     pruneMedia: () => drafts.media.prune(env.MEDIA_KEEP_DAYS),
   }),
   startSourceJobs({
-    store: createSourceStore({ db, ...sources }),
+    store: createSourceStore({
+      db,
+      ...sources,
+      githubToken: createGithubTokenStore({ db, vault, apiUrl: sources.githubApiUrl }).get,
+    }),
     redisUrl: env.REDIS_URL,
     checkMinutes: env.SOURCE_CHECK_MINUTES,
     concurrency: env.SOURCE_CONCURRENCY,

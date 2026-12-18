@@ -41,7 +41,7 @@ export function createNoticeSender(options: {
     await options.mailer.send({
       to: user.email,
       subject: notice.title,
-      text: `Hi ${user.name},\n\n${notice.text}\n\nOpen it here: ${appUrl}${notice.path}\n\nYou can turn off these emails on the Review page: ${appUrl}/review`,
+      text: `Hi ${user.name},\n\n${notice.text}\n\nOpen it here: ${appUrl}${notice.path}\n\nYou can turn off these emails with your weekly review: ${appUrl}/calendar#review`,
     });
   }
 

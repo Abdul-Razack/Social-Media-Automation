@@ -24,6 +24,7 @@ export async function startPlanJobs(options: {
     remind: () => planner.remindDue(),
     failed: () => planner.alertFailed(),
     unwritten: () => planner.alertUnwritten(),
+    expiring: () => planner.alertExpiring(),
     send: () => notices.sendDue(),
   };
   const worker = new Worker(

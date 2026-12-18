@@ -23,7 +23,9 @@ const article = (id: string, extra: Partial<SourceItem> = {}): SourceItem => ({
 const feeds: Record<string, SourceItem[]> = {};
 const pages: Record<string, string> = {};
 const read: SourceSetup["read"] = async (type, { address }) => {
-  if (type !== "page") return { name: address, address, items: feeds[address] ?? [] };
+  if (type !== "page") {
+    return { name: address, address, items: feeds[address] ?? [], ...(address.startsWith("private") && { private: true }) };
+  }
   const text = pages[address];
   if (!text) throw new SourceError("refused");
   return { name: address, address, items: [article("page", { text })] };
@@ -142,6 +144,13 @@ describe("starting drafts", () => {
 });
 
 describe("writing", () => {
+  it("gives posts from a private repo no link, and tells the AI not to name it", async () => {
+    await addSource("private-repo", [article("1")]);
+    const [post] = await make();
+    expect(post).toMatchObject({ writing: "ready", problems: [], body: "Planning first pays off.\n\n#Azure" });
+    expect(JSON.stringify(ai.requests[0])).toContain("never name the repository");
+  });
+
   it("saves a checked draft with its picture and video", async () => {
     await addSource("a", [article("1")]);
     const [post] = await make();

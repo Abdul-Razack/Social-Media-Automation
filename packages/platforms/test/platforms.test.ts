@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createBuffer, createGoogle, createMeta, PlatformError, type Gateway, type PlatformId, type PublishJob,
+  createBuffer, createGoogle, createLinkedin, createMeta, PlatformError, toCommentary, type Gateway, type PlatformId,
+  type PublishJob,
 } from "../src/index.ts";
 import { toTitle } from "../src/google.ts";
 
@@ -142,6 +143,113 @@ describe("Buffer", () => {
     expect(url.href).not.toContain("app-secret");
     on("auth.buffer.com/token", { status: 400, body: { error: "invalid_grant" } });
     await expect(withApp.refresh!("old")).rejects.toMatchObject({ kind: "reconnect" });
+  });
+});
+
+describe("LinkedIn", () => {
+  const linkedin = createLinkedin({ version: "202609", app });
+  const imageReady = () => {
+    on("images?action=initializeUpload", { body: { value: { image: "urn:li:image:1", uploadUrl: "https://www.linkedin.com/dms-uploads/img" } } });
+    on("dms-uploads/img", { status: 201 });
+  };
+  const posted = { status: 201, headers: { "x-restli-id": "urn:li:share:9" } };
+  const json = (request: Sent) => JSON.parse(String(request.body));
+
+  it("uploads the card and posts to the member's own profile", async () => {
+    imageReady();
+    on("/rest/posts", posted);
+    expect(await linkedin.publish(jobFor("linkedin"))).toEqual({
+      done: true, id: "urn:li:share:9", url: "https://www.linkedin.com/feed/update/urn:li:share:9/",
+    });
+    const [post] = requests("/rest/posts");
+    expect(post!.headers.get("linkedin-version")).toBe("202609");
+    expect(post!.headers.get("authorization")).toBe("Bearer secret-token");
+    expect(json(post!)).toMatchObject({
+      author: "urn:li:person:acc1", commentary: "Plan first.\n\nThen build.", visibility: "PUBLIC", lifecycleState: "PUBLISHED",
+      content: { media: { id: "urn:li:image:1", altText: "Plan first" } },
+    });
+    expect(requests("dms-uploads/img")[0]!.body).toBe(bytes);
+  });
+
+  it("turns hashtags into real ones, and shows other special characters as they are", () => {
+    expect(toCommentary("Plan (first) in C#, @team. #Azure #Cloud_Move")).toBe(
+      "Plan \\(first\\) in C\\#, \\@team. {hashtag|\\#|Azure} {hashtag|\\#|Cloud\\_Move}",
+    );
+  });
+
+  it("never sends the file or token anywhere but LinkedIn", async () => {
+    on("images?action=initializeUpload", { body: { value: { image: "urn:li:image:1", uploadUrl: "https://evil.test/upload" } } });
+    expect(await failure(linkedin, jobFor("linkedin"))).toMatchObject({ kind: "unavailable" });
+    expect(requests("evil.test")).toHaveLength(0);
+  });
+
+  it("asks a person to look after an unclear answer, and sends again only when they try again", async () => {
+    imageReady();
+    on("/rest/posts", "lost");
+    const job = jobFor("linkedin");
+    expect(await failure(linkedin, job)).toMatchObject({ kind: "unavailable", maybeSent: true });
+    expect(job.progress).toMatchObject({ media: "urn:li:image:1", sending: true });
+    expect(await failure(linkedin, job)).toMatchObject({ kind: "unconfirmed" });
+    expect(requests("/rest/posts")).toHaveLength(1);
+
+    on("/rest/posts", posted);
+    job.progress = { ...job.progress, retriedByUser: true };
+    expect(await linkedin.publish(job)).toMatchObject({ done: true, id: "urn:li:share:9" });
+    expect(requests("/rest/posts")).toHaveLength(2);
+    // The card was uploaded once.
+    expect(requests("initializeUpload")).toHaveLength(1);
+  });
+
+  it("uploads a video in parts, waits for LinkedIn to process it, then posts it", async () => {
+    const parts = [
+      { uploadUrl: "https://www.linkedin.com/dms-uploads/v1", firstByte: 0, lastByte: 1 },
+      { uploadUrl: "https://www.linkedin.com/dms-uploads/v2", firstByte: 2, lastByte: 3 },
+    ];
+    on("videos?action=initializeUpload", { body: { value: { video: "urn:li:video:1", uploadInstructions: parts, uploadToken: "" } } });
+    on("dms-uploads/v1", { headers: { etag: "e1" } });
+    on("dms-uploads/v2", { headers: { etag: "e2" } });
+    on("finalizeUpload", {});
+    on("/rest/videos/urn%3Ali%3Avideo%3A1", { body: { status: "PROCESSING" } }, { body: { status: "AVAILABLE" } });
+    on("/rest/posts", posted);
+    const job = jobFor("linkedin", { media: video(jobFor("linkedin")) });
+    expect(await linkedin.publish(job)).toEqual({ done: false, waitMs: 15_000 });
+    expect(await linkedin.publish(job)).toMatchObject({ done: true });
+    expect([...(requests("dms-uploads/v1")[0]!.body as Uint8Array)]).toEqual([1, 2]);
+    expect([...(requests("dms-uploads/v2")[0]!.body as Uint8Array)]).toEqual([3, 4]);
+    expect(json(requests("finalizeUpload")[0]!).finalizeUploadRequest.uploadedPartIds).toEqual(["e1", "e2"]);
+    expect(json(requests("/rest/posts")[0]!).content.media).toEqual({ id: "urn:li:video:1" });
+    expect(requests("initializeUpload")).toHaveLength(1);
+  });
+
+  it("says which setting to change when LinkedIn retires the API version", async () => {
+    imageReady();
+    on("/rest/posts", { status: 426, body: { code: "VERSION_MISSING" } });
+    expect((await failure(linkedin, jobFor("linkedin"))).message).toContain("LINKEDIN_API_VERSION");
+  });
+
+  it("signs in without a refresh token, and needs permission to post", async () => {
+    expect(createLinkedin({ version: "202609" }).signIn).toBeUndefined();
+    const url = new URL(linkedin.signIn!.url({ state: "s", challenge: "c", redirectUri: "https://app.test/back" }));
+    expect(url.origin + url.pathname).toBe("https://www.linkedin.com/oauth/v2/authorization");
+    expect(url.searchParams.get("scope")).toBe("openid profile w_member_social");
+    expect(url.href).not.toContain("app-secret");
+    on("oauth/v2/accessToken", { body: { access_token: "t", expires_in: 5_184_000, scope: "openid,profile", refresh_token: "r" } });
+    await expect(linkedin.signIn!.exchange({ code: "c", verifier: "v", redirectUri: "https://app.test/back" })).rejects.toMatchObject({
+      kind: "no_access",
+    });
+    on("oauth/v2/accessToken", { body: { access_token: "t", expires_in: 5_184_000, scope: "openid,profile,w_member_social", refresh_token: "r" } });
+    const tokens = await linkedin.signIn!.exchange({ code: "c", verifier: "v", redirectUri: "https://app.test/back" });
+    expect(tokens.accessToken).toBe("t");
+    expect(tokens.refreshToken).toBeUndefined();
+    expect(tokens.expiresAt!.getTime() - Date.now()).toBeGreaterThan(59 * 86_400_000);
+    expect(String(requests("oauth/v2/accessToken")[0]!.body)).toContain("client_secret=app-secret");
+  });
+
+  it("finds the member's own profile", async () => {
+    on("/v2/userinfo", { body: { sub: "abc", given_name: "Asha", family_name: "Rao" } });
+    expect(await linkedin.identify("t")).toEqual({
+      id: "abc", name: "Asha Rao", accounts: [{ platform: "linkedin", externalId: "abc", name: "Asha Rao" }],
+    });
   });
 });
 

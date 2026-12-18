@@ -12,9 +12,18 @@ export type Format = "image" | "video";
 /** How a user connects. One gateway can give access to several accounts. */
 export const GATEWAYS = [
   {
+    id: "linkedin",
+    name: "LinkedIn",
+    title: "LinkedIn",
+    about: "Posts to your own LinkedIn profile. LinkedIn asks you to connect again every 60 days, and we remind you before then.",
+    needs: "LinkedIn didn't give access to your profile. Connect again, and allow everything it asks.",
+    /** LinkedIn gives apps like this no way to renew access, so the user connects again when it runs out. */
+    renewedByHand: true,
+  },
+  {
     id: "buffer",
     name: "Buffer",
-    title: "LinkedIn",
+    title: "LinkedIn through Buffer",
     about: "LinkedIn posts go out through Buffer. Connect LinkedIn inside your Buffer account first.",
     needs: "Connect LinkedIn inside your Buffer account, then try again.",
     keyUrl: "https://publish.buffer.com/settings/api",

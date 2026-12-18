@@ -1,5 +1,5 @@
-import { and, asc, count, eq, gt, gte, isNotNull, isNull, like, lte, schema, sql, type Db } from "@social/db";
-import { findPlatform } from "@social/platforms/catalog";
+import { and, asc, count, eq, gt, gte, inArray, isNotNull, isNull, like, lte, schema, sql, type Db } from "@social/db";
+import { findPlatform, GATEWAYS } from "@social/platforms/catalog";
 import { fromLocal } from "./next-time.ts";
 import { addNotice } from "./notices.ts";
 import type { PlanLimits, PlanStore } from "./plans.ts";
@@ -7,7 +7,7 @@ import { PostRequestError, type PostStore } from "./posts.ts";
 import { hasAiKey, NO_KEY, TOO_FEW_ITEMS, type ReviewStore } from "./reviews.ts";
 import type { PostingSettings, Schedule } from "./schedule.ts";
 
-const { notices, plans, posts, postTargets, reviews, reviewSettings } = schema;
+const { connections, notices, plans, posts, postTargets, reviews, reviewSettings } = schema;
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -16,6 +16,9 @@ const QUIET_HOURS = 20;
 /** When something is missing, look again soon: the user may be adding it right now. */
 const MISSING_MS = 5 * 60_000;
 const BATCH = 500;
+/** How early to warn that a connection the user has to renew by hand runs out. */
+const EXPIRY_WARNING_DAYS = 7;
+const RENEWED_BY_HAND: string[] = GATEWAYS.filter((gateway) => "renewedByHand" in gateway).map(({ id }) => id);
 
 export interface PlanInput extends Omit<PostingSettings, "paused"> {
   /** Null means until the user stops it. */
@@ -96,7 +99,7 @@ export function createPlanner(options: {
         await addNotice(db, {
           userId, key: `short:${Math.floor(now.getTime() / (7 * DAY_MS))}:${problem}`, title: "Your plan needs more to post",
           text: `${plural(soon.length - ready - work.length, "time")} in the next 7 days ${soon.length - ready - work.length === 1 ? "has" : "have"} no post yet. ${problem}`,
-          path: "/plan",
+          path: "/calendar",
         });
       }
     }
@@ -219,7 +222,7 @@ export function createPlanner(options: {
         await addNotice(db, {
           userId, key: `ended:${ended.startedAt.toISOString()}`, title: "Your plan is finished",
           text: `${plural(sent, "post")} went out. Start a new plan to keep posting. Posts you already approved still go out.`,
-          path: "/plan",
+          path: "/calendar",
         });
       }
     },
@@ -249,7 +252,7 @@ export function createPlanner(options: {
           await addNotice(db, {
             userId, key: `remind:${slot.toISOString()}`, title: "Posts are waiting for your approval",
             text: `${plural(total, "post is", "posts are")} waiting. Without your approval, nothing goes out on ${await show(userId, slot)}.`,
-            path: "/review",
+            path: "/posts",
           });
         }
         if (page.length < BATCH) return;
@@ -278,9 +281,35 @@ export function createPlanner(options: {
           await addNotice(tx, {
             userId, key: `failed:${targets.map(({ id }) => id).sort()[0]}:${now.toISOString()}`,
             title: "A post didn't go out",
-            text: `This went wrong:\n${[...new Set(lines)].join("\n")}\n\nYou can try again on the Schedule page, or copy the text from Drafts and post it yourself.`,
-            path: "/schedule",
+            text: `This went wrong:\n${[...new Set(lines)].join("\n")}\n\nYou can try again on the Posts page, under Posted, or copy the text and post it yourself.`,
+            path: "/posts?tab=posted",
           });
+        });
+      }
+    },
+
+    /** Some platforms make people connect again now and then. A week's warning keeps posts from stopping. */
+    async alertExpiring(now = new Date()) {
+      if (RENEWED_BY_HAND.length === 0) return;
+      const soon = await db
+        .select({ id: connections.id, userId: connections.userId, provider: connections.provider, label: connections.label, expiresAt: connections.expiresAt })
+        .from(connections)
+        .where(
+          and(
+            eq(connections.type, "platform"),
+            inArray(connections.provider, RENEWED_BY_HAND),
+            gt(connections.expiresAt, now),
+            lte(connections.expiresAt, new Date(now.getTime() + EXPIRY_WARNING_DAYS * DAY_MS)),
+          ),
+        )
+        .limit(BATCH);
+      for (const { id, userId, provider, label, expiresAt } of soon) {
+        const name = GATEWAYS.find((gateway) => gateway.id === provider)?.name ?? provider;
+        // The key holds the end date, so connecting again starts a new warning for the next one.
+        await addNotice(db, {
+          userId, key: `expiring:${id}:${expiresAt!.toISOString()}`, title: `Connect ${name} again soon`,
+          text: `${name} (${label}) stops working on ${await show(userId, expiresAt!)}. ${name} asks you to connect again every 60 days. Click Connect again in Settings, under Accounts, and your posts keep going out.`,
+          path: "/settings/accounts",
         });
       }
     },
@@ -305,7 +334,7 @@ export function createPlanner(options: {
         await addNotice(db, {
           userId, key: `unwritten:${now.toISOString().slice(0, 10)}`, title: "Some drafts couldn't be written",
           text: `${plural(total, "draft")} for your plan failed. ${error} We try again every day.`,
-          path: "/connections",
+          path: "/settings/ai",
         });
       }
     },

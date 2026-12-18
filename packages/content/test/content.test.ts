@@ -50,6 +50,13 @@ describe("checks", () => {
     const problems = checkPost({ hook: "Hi", body: "No link", cardText: "" }, request());
     expect(problems).toEqual([{ kind: "missing_credit" }]);
   });
+  it("wants no link at all for a private repo, not even its own", () => {
+    const privateRepo = { ...material, url: "https://github.com/acme/secret", private: true };
+    expect(checkPost({ hook: "Hi", body: "No link", cardText: "" }, { ...request(), material: privateRepo })).toEqual([]);
+    expect(
+      checkPost({ hook: "Hi", body: "See https://github.com/acme/secret", cardText: "" }, { ...request(), material: privateRepo }),
+    ).toEqual([{ kind: "unknown_link", found: "https://github.com/acme/secret" }]);
+  });
 });
 
 describe("prompt", () => {
@@ -103,6 +110,15 @@ describe("writing", () => {
     expect(draft).toMatchObject({ hook: "One.", hooks: ["One.", "Two.", "Three."], problems: [] });
     expect(draft.body).toBe("They planned first.\n\n#Azure #CloudMove\n\nSource: https://blog.test/azure");
     expect(ai.prompts).toHaveLength(1);
+  });
+
+  it("leaves the link out for a private repo, and asks the AI not to name it", async () => {
+    const ai = writer(reply("They planned first."));
+    const privateRepo = { ...material, url: "https://github.com/acme/secret", private: true };
+    const draft = await createDraft(ai.write, request({ material: privateRepo }));
+    expect(draft.body).toBe("They planned first.\n\n#Azure #CloudMove");
+    expect(draft.problems).toEqual([]);
+    expect(buildPrompt(request({ material: privateRepo })).system).toContain("never name the repository");
   });
 
   it("tries once more with the problems explained, without naming a client", async () => {

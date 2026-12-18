@@ -33,6 +33,8 @@ export interface Source {
   name: string;
   author?: string;
   mine?: boolean;
+  /** A private GitHub repo, read with the user's own token. */
+  private?: boolean;
   maxAgeDays: number;
   refreshHours: number;
   active: boolean;
@@ -52,6 +54,14 @@ export interface SourceLimits {
   maxSources: number;
   maxAgeDays: Range;
   refreshHours: Range;
+}
+
+export interface GithubToken {
+  /** The GitHub user the token belongs to. */
+  login: string;
+  /** The token's last 4 characters. */
+  hint: string;
+  savedAt: string;
 }
 
 export interface Item {
@@ -101,6 +111,8 @@ export interface AccountConnection {
   label: string;
   secretHint: string;
   problem: string | null;
+  /** When access runs out, for platforms that make people connect again by hand. */
+  reconnectBy: string | null;
   accounts: SocialAccount[];
 }
 
@@ -195,6 +207,11 @@ export async function getSources() {
   return data ?? redirect("/login");
 }
 
+export async function getGithubToken() {
+  const data = await read<{ token: GithubToken | null }>("/api/github-token");
+  return data ? data.token : redirect("/login");
+}
+
 export async function getItems(query: { source?: string; page: number }) {
   const search = new URLSearchParams({ page: String(query.page), ...(query.source && { source: query.source }) });
   const data = await read<{ items: Item[]; hasMore: boolean }>(`/api/items?${search}`);
@@ -249,4 +266,22 @@ export async function getPosts({ page = 1, status }: { page?: number; status?: P
     `/api/posts?${query}`,
   );
   return data ?? redirect("/login");
+}
+
+/** Posts that still need a decision: the weekly review first, then other drafts. Only the first page has the review. */
+export async function getOpenPosts(page = 1) {
+  const [waiting, drafts] = await Promise.all([
+    page === 1 ? getPosts({ status: "awaiting_approval" }) : null,
+    getPosts({ page, status: "draft" }),
+  ]);
+  const posts = [...(waiting?.posts ?? []), ...drafts.posts];
+  const more = Boolean(waiting?.hasMore) || drafts.hasMore;
+  return {
+    posts,
+    hasMore: drafts.hasMore,
+    /** For a badge, like "12" or "40+". */
+    count: posts.length === 0 ? null : `${posts.length}${more ? "+" : ""}`,
+    unusedItems: drafts.unusedItems,
+    maxBatch: drafts.maxBatch,
+  };
 }

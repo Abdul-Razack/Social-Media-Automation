@@ -50,6 +50,7 @@ const gateways: Gateway[] = [
     },
   },
   { ...base, id: "google", acceptsKey: false },
+  { ...base, id: "linkedin", acceptsKey: false, signIn },
 ];
 
 let t: TestApp;
@@ -134,7 +135,7 @@ describe("connecting accounts", () => {
   it("connects through the platform's own page, and keeps every key encrypted", async () => {
     const response = await connect();
     expect(response.status).toBe(302);
-    expect(response.headers.location).toBe(`${APP_URL}/connections?gateway=meta&result=connected`);
+    expect(response.headers.location).toBe(`${APP_URL}/settings/accounts?gateway=meta&result=connected`);
     const list = (await as(asha)("GET", "/api/accounts")).text;
     expect(JSON.parse(list).connections[0]).toMatchObject({ gateway: "meta", status: "working", accounts: [{ name: "Shop", active: true, format: "image" }] });
     const stored = JSON.stringify([await t.db.select().from(schema.connections), await t.db.select().from(schema.accounts)]);
@@ -142,6 +143,20 @@ describe("connecting accounts", () => {
       expect(stored).not.toContain(secret);
       expect(list).not.toContain(secret);
     }
+  });
+
+  it("shows when to connect again, only where it doesn't renew by itself", async () => {
+    await connect();
+    const expiresAt = new Date(Date.now() + 60 * 24 * HOUR);
+    fake.identity = linkedin;
+    fake.tokens = { accessToken: "li-access", expiresAt };
+    const { url } = (await as(asha)("POST", "/api/gateways/linkedin/sign-in", {})).json();
+    const back = await as(asha)("GET", `/api/gateways/linkedin/callback?code=abc&state=${new URL(url).searchParams.get("state")}`);
+    expect(back.headers.location).toBe(`${APP_URL}/settings/accounts?gateway=linkedin&result=connected`);
+    const { connections } = (await as(asha)("GET", "/api/accounts")).json();
+    expect(connections.map(({ gateway, reconnectBy }: { gateway: string; reconnectBy: string | null }) => [gateway, reconnectBy])).toEqual([
+      ["meta", null], ["linkedin", expiresAt.toISOString()],
+    ]);
   });
 
   it("refuses a sign-in that another user started, and one used twice", async () => {
@@ -374,9 +389,10 @@ describe("posting", () => {
 
     expect((await as(bilal)("POST", `/api/targets/${id}/retry`, {})).status).toBe(404);
     expect((await as(asha)("POST", `/api/targets/${id}/retry`, {})).status).toBe(202);
-    fake.publish = async (job) => ({ done: true, id: String(job.progress.sending), url: null });
+    // The platform learns that the user was asked to look, for those that can't look themselves.
+    fake.publish = async (job) => ({ done: true, id: `${job.progress.sending}/${job.progress.retriedByUser}`, url: null });
     await publisher.run(id);
-    expect((await targets())[0]).toMatchObject({ status: "published", externalId: "true" });
+    expect((await targets())[0]).toMatchObject({ status: "published", externalId: "true/true" });
     expect((await as(asha)("POST", `/api/targets/${id}/retry`, {})).status).toBe(409);
   });
 

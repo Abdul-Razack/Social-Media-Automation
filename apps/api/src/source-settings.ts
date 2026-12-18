@@ -44,7 +44,7 @@ export function createSourceSetup(env: Env) {
       githubToken: env.SOURCE_GITHUB_TOKEN,
     },
   });
-  return { read, limits };
+  return { read, limits, githubApiUrl: env.SOURCE_GITHUB_API_URL };
 }
 
 export type SourceSetup = ReturnType<typeof createSourceSetup>;

@@ -364,7 +364,7 @@ export function createPostStore(options: {
         .from(items)
         .innerJoin(sources, eq(sources.id, items.sourceId))
         .where(and(eq(items.id, itemId), eq(items.userId, userId)));
-      return row ? { ...row.item, mine: row.options.mine === true } : null;
+      return row ? { ...row.item, mine: row.options.mine === true, private: row.options.private === true } : null;
     },
 
     async saveItemText(userId: string, itemId: string, text: string) {

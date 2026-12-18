@@ -83,6 +83,9 @@ const envFields = z.object({
   PUBLISH_CONCURRENCY: whole(3, 1, 100),
   PUBLISH_DRY_RUN: z.preprocess(blankIsMissing, z.enum(["true", "false"]).default("false")).transform((value) => value === "true"),
   SIGN_IN_MINUTES: whole(15, 1, 1440),
+  LINKEDIN_CLIENT_ID: optional,
+  LINKEDIN_CLIENT_SECRET: optional,
+  LINKEDIN_API_VERSION: withDefault("202609").pipe(z.string().regex(/^20\d{2}(0[1-9]|1[0-2])$/)),
   BUFFER_CLIENT_ID: optional,
   BUFFER_CLIENT_SECRET: optional,
   META_APP_ID: optional,
@@ -107,6 +110,7 @@ const between = (value: number, min: number, max: number) => value >= min && val
 const together = (a: unknown, b: unknown) => Boolean(a) === Boolean(b);
 
 const envSchema = envFields
+  .refine((env) => together(env.LINKEDIN_CLIENT_ID, env.LINKEDIN_CLIENT_SECRET), { path: ["LINKEDIN_CLIENT_SECRET"] })
   .refine((env) => together(env.BUFFER_CLIENT_ID, env.BUFFER_CLIENT_SECRET), { path: ["BUFFER_CLIENT_SECRET"] })
   .refine((env) => together(env.META_APP_ID, env.META_APP_SECRET), { path: ["META_APP_SECRET"] })
   .refine((env) => together(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET), { path: ["GOOGLE_CLIENT_SECRET"] })

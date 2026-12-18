@@ -161,9 +161,16 @@ export function createPublisher(options: {
       // The account may have been removed and connected again since.
       const account = await accounts.findByPlatform(userId, target.platform, target.accountExternalId);
       if (!account) throw new PostRequestError("That account is no longer connected. Connect it again first.");
+      // The user was asked to look first, so this tells a platform that can't look for itself that they did.
+      const progress = target.encryptedProgress
+        ? { ...JSON.parse(vault.decrypt(target.encryptedProgress, context(target))), retriedByUser: true }
+        : null;
       const [changed] = await db
         .update(postTargets)
-        .set({ status: "scheduled", accountId: account.id, failures: 0, error: null, alertedAt: null, waitingSince: null, nextTryAt: new Date() })
+        .set({
+          status: "scheduled", accountId: account.id, failures: 0, error: null, alertedAt: null, waitingSince: null, nextTryAt: new Date(),
+          ...(progress && { encryptedProgress: vault.encrypt(JSON.stringify(progress), context(target)) }),
+        })
         .where(and(eq(postTargets.id, id), eq(postTargets.status, "failed")))
         .returning({ id: postTargets.id });
       if (!changed) throw new PostRequestError("This one isn't waiting for another try.");

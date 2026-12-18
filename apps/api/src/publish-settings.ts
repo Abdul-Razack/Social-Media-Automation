@@ -1,4 +1,4 @@
-import { createBuffer, createGoogle, createMeta, findPlatform, type Format, type Gateway } from "@social/platforms";
+import { createBuffer, createGoogle, createLinkedin, createMeta, findPlatform, type Format, type Gateway } from "@social/platforms";
 import type { Env } from "./env.ts";
 
 export interface PublishLimits {
@@ -26,7 +26,9 @@ const pair = (clientId?: string, clientSecret?: string) => (clientId && clientSe
 
 export const createPublishSetup = (env: Env): PublishSetup => ({
   gateways: [
-    createBuffer(pair(env.BUFFER_CLIENT_ID, env.BUFFER_CLIENT_SECRET)),
+    createLinkedin({ version: env.LINKEDIN_API_VERSION, app: pair(env.LINKEDIN_CLIENT_ID, env.LINKEDIN_CLIENT_SECRET) }),
+    // Two ways to LinkedIn would only confuse people, so Buffer is left out once LinkedIn's own app is set up.
+    ...(env.BUFFER_CLIENT_ID || !env.LINKEDIN_CLIENT_ID ? [createBuffer(pair(env.BUFFER_CLIENT_ID, env.BUFFER_CLIENT_SECRET))] : []),
     createMeta({ version: env.META_API_VERSION, app: pair(env.META_APP_ID, env.META_APP_SECRET), configId: env.META_CONFIG_ID }),
     createGoogle(pair(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET)),
   ],

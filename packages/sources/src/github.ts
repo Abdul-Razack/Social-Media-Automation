@@ -83,8 +83,9 @@ async function get<T>(context: SourceContext, path: string, raw = false): Promis
 export const readGithub: ReadSource = async (config, context) => {
   const repoPath = parseRepo(config.address);
   const repo = await get<Repo>(context, `/repos/${repoPath}`);
-  // A server token could open its owner's private repos. Only public ones may be used.
-  if (!repo || repo.private !== false) throw new SourceError("not_found");
+  // The server's token could open its owner's private repos, so only a user's own token may open private ones.
+  // The message is the same either way, so it never tells whether someone else's private repo exists.
+  if (!repo || (repo.private !== false && !context.allowPrivate)) throw new SourceError("repo_not_found");
 
   const base = `/repos/${repo.full_name}`;
   const since = new Date(context.now.getTime() - config.maxAgeDays * 86_400_000);
@@ -164,5 +165,10 @@ export const readGithub: ReadSource = async (config, context) => {
   }
   if (items.length === 0) throw new SourceError("empty_repo");
 
-  return { name: repo.full_name, address: `https://github.com/${repo.full_name}`, items };
+  return {
+    name: repo.full_name,
+    address: `https://github.com/${repo.full_name}`,
+    items,
+    ...(repo.private && { private: true }),
+  };
 };

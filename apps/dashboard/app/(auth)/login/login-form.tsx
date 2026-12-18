@@ -19,8 +19,11 @@ export function LoginForm({ passwordChanged }: { passwordChanged: boolean }) {
 
   return (
     <>
-      <h1 className="text-2xl font-semibold">Log in</h1>
-      {passwordChanged && <Notice tone="info">Your password is changed. Log in with the new one.</Notice>}
+      <div className="grid gap-1.5">
+        <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
+        <p className="text-sm text-muted">Log in to see what&apos;s waiting for you.</p>
+      </div>
+      {passwordChanged && <Notice tone="success">Your password is changed. Log in with the new one.</Notice>}
       <form method="post" onSubmit={onSubmit} className="grid gap-4">
         <Field id="email" label="Email" type="email" autoComplete="email" required />
         <Field id="password" label="Password" type="password" autoComplete="current-password" required />
@@ -30,10 +33,10 @@ export function LoginForm({ passwordChanged }: { passwordChanged: boolean }) {
         </Button>
       </form>
       <div className="flex flex-wrap justify-between gap-2 text-sm">
-        <Link href="/signup" className="text-accent underline underline-offset-4">
+        <Link href="/signup" className="font-medium text-accent hover:underline">
           Create an account
         </Link>
-        <Link href="/forgot-password" className="text-muted underline underline-offset-4">
+        <Link href="/forgot-password" className="text-muted hover:text-ink hover:underline">
           Forgot password?
         </Link>
       </div>

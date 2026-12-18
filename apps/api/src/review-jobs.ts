@@ -36,7 +36,7 @@ export function createAnnouncer(options: {
       await options.mailer.send({
         to: review.email,
         subject: review.waiting.length > 0 ? "Your posts are ready to approve" : "We couldn't prepare your posts",
-        text: `Hi ${review.name},\n\n${review.text}\n\nOpen your review: ${options.appUrl}/review\n\nYou can turn off these emails on the same page.`,
+        text: `Hi ${review.name},\n\n${review.text}\n\nOpen your review: ${options.appUrl}/posts\n\nYou can turn off these emails with your weekly review: ${options.appUrl}/calendar#review`,
       });
     },
     async telegram(userId, reviewId) {

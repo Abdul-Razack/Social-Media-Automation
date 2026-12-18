@@ -34,6 +34,8 @@ export interface SourceContext {
   settings: SourceSettings;
   signal?: AbortSignal;
   now: Date;
+  /** True only with the user's own GitHub token: it can open no repo they couldn't open themselves. */
+  allowPrivate?: boolean;
 }
 
 export interface SourceResult {
@@ -42,6 +44,8 @@ export interface SourceResult {
   /** The address to read next time, for example the feed found on a site. */
   address: string;
   items: SourceItem[];
+  /** A private GitHub repo. Its posts carry no link, as readers couldn't open it. */
+  private?: boolean;
 }
 
 /** A new kind of source is one function like this, plus a line in index.ts. */

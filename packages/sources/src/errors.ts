@@ -8,6 +8,7 @@ export const SOURCE_ERROR_MESSAGES = {
   no_article: "No readable article was found on that page.",
   not_text: "That link isn't a web page or feed.",
   too_large: "That page is too large to read.",
+  repo_not_found: "No repo was found at that link. If it's private, save a GitHub token that can read it.",
   empty_repo: "That repo has nothing to read yet.",
   rate_limited: "We've read too much from that site for now. We'll try again later.",
   unavailable: "That site isn't answering right now. We'll try again later.",

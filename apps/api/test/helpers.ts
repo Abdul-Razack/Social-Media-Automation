@@ -36,7 +36,13 @@ export const TEST_PUBLISHING: PublishLimits = {
 export const TEST_PLANS: PlanLimits = { days: 30, maxDays: 60, maxWeekly: 6, draftsAhead: 4, fillHours: 24, remindHours: 15 };
 
 export async function startTestApp(
-  options: { rateLimit?: boolean; aiClients?: AiClients; read?: SourceSetup["read"]; gateways?: Gateway[] } = {},
+  options: {
+    rateLimit?: boolean;
+    aiClients?: AiClients;
+    read?: SourceSetup["read"];
+    gateways?: Gateway[];
+    githubFetch?: typeof fetch;
+  } = {},
 ) {
   // These tests empty the tables, so they must never run on a real database.
   if (!new URL(TEST_DATABASE_URL).pathname.endsWith("_test")) {
@@ -70,7 +76,9 @@ export async function startTestApp(
     sources: {
       read: options.read ?? (() => Promise.reject(new Error("This test has no sources."))),
       limits: TEST_LIMITS,
+      githubApiUrl: "https://api.github.test",
     },
+    githubFetch: options.githubFetch ?? (() => Promise.reject(new Error("This test has no GitHub."))),
     drafts,
     reviews: TEST_REVIEWS,
     checkReviews: async () => void reviewChecks.push(Date.now()),

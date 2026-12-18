@@ -2,7 +2,7 @@
 
 Turns a user's work and the topics they follow into social media posts. The full plan is in [docs/KT.md](docs/KT.md).
 
-**Status:** steps 1 to 7 of the build plan, which is the whole basic workflow. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Every week it prepares posts for approval, in the dashboard or in Telegram. Approved posts then go out by themselves to LinkedIn (through Buffer), Facebook Pages, Instagram and YouTube. A plan keeps the calendar filled, and sends reminders and alerts. Topic search is not built yet.
+**Status:** steps 1 to 7 of the build plan, which is the whole basic workflow. Users can sign up, save Gemini and Groq keys, test them, and write a sample. If one key fails, the next takes over. They can add public GitHub repos, blogs, news feeds and web pages, which are then read on a timer. The app writes drafts from those items in the user's style, checks them, and makes a quote card and a short video for each. Every week it prepares posts for approval, in the dashboard or in Telegram. Approved posts then go out by themselves to LinkedIn, Facebook Pages, Instagram and YouTube. A plan keeps the calendar filled, and sends reminders and alerts. Topic search is not built yet.
 
 ## Run it
 
@@ -33,7 +33,7 @@ pnpm typecheck
 | Folder | Contents |
 |---|---|
 | `apps/api` | Backend (`server.ts`) and timed jobs (`worker.ts`) |
-| `apps/dashboard` | Next.js dashboard. It passes `/api/*` to the backend |
+| `apps/dashboard` | Next.js dashboard. It passes `/api/*` to the backend. Pages: Home, Posts, Calendar, Sources, Settings, and a setup wizard at `/setup`. Old addresses like `/review` redirect, so links in sent emails keep working |
 | `packages/content` | Writing style, prompts and checks |
 | `packages/db` | Tables and migrations |
 | `packages/media` | Quote cards and videos |
@@ -55,7 +55,7 @@ To add a provider, write one file like `groq.ts`, then add it to `catalog.ts` an
 
 Limits, refresh times, blocked sites and the rest are settings in `.env`. Each one is explained in `.env.example`, and has a default if you leave it out. Users pick their own refresh time and item age within those limits.
 
-**Set `SOURCE_GITHUB_TOKEN` before real users join.** Without it, GitHub allows about 12 repo reads an hour for the whole product. A token with no permissions is enough. Private repos are refused even if the token could open them.
+**Set `SOURCE_GITHUB_TOKEN` before real users join.** Without it, GitHub allows about 12 repo reads an hour for the whole product. A token with no permissions is enough. Each user can also paste their own token on the Sources page; it is checked with GitHub, stored encrypted, and used for that user's repos in place of this one. With it they can pick repos from a list, and add private repos the token can read. Private repos are refused with the server's token, and posts written from a private repo carry no link to it.
 
 User-typed addresses can't reach this computer or a private network. All reads must go through `safe-fetch.ts`, which does that check.
 
@@ -78,11 +78,11 @@ At the day and time a user picks, the worker gathers posts: ones still waiting, 
 - "Approve all" leaves out posts with a warning.
 - Approved posts are locked. Undo the approval to change one.
 
-**To turn on Telegram:** open @BotFather in Telegram, send `/newbot`, and follow the steps. Put the token in `.env` as `TELEGRAM_BOT_TOKEN`, then restart the app. One bot serves every user, and each user links their own chat from the Review page. It needs no public address. Run only one worker at a time, because Telegram gives each message to one reader.
+**To turn on Telegram:** open @BotFather in Telegram, send `/newbot`, and follow the steps. Put the token in `.env` as `TELEGRAM_BOT_TOKEN`, then restart the app. One bot serves every user, and each user links their own chat from Settings > Notifications. It needs no public address. Run only one worker at a time, because Telegram gives each message to one reader.
 
 ## The plan
 
-A plan has days, times, a length (or no end) and a mix of GitHub and internet posts. The days and times are the same ones the Schedule page uses.
+A plan (called Autopilot in the dashboard) has a length (or no end) and a mix of GitHub and internet posts. It fills the posting times, which are set in one place: the Calendar page.
 
 - **Drafts ahead:** `PLAN_DRAFTS_AHEAD` drafts are kept ready. They are topped up every `PLAN_FILL_HOURS`, or after 5 minutes if something was missing, such as a key.
 - **Weekly review:** a running plan switches it on, and decides how many posts it needs: one for each free time until the next review. The first review starts as soon as there are drafts.
@@ -94,7 +94,7 @@ Users get a message when a posting time comes close and nothing is approved, whe
 
 ## Publishing
 
-1. Approving a post gives it the user's next free time. They pick the days and times on the Schedule page, and can move one post or send it now.
+1. Approving a post gives it the user's next free time. They pick the days and times on the Calendar page, and can move one post or send it now from Posts > Scheduled.
 2. When that time comes, the worker makes one "target" for each account that's switched on, and sends it. One account can fail while another works.
 3. Temporary problems are tried again, with longer and longer waits. Refusals stop at once and show why, with a "Try again" button.
 
@@ -104,15 +104,17 @@ Users get a message when a posting time comes close and nothing is approved, whe
 
 ### Connect the platforms
 
-Each platform needs an app that you create once for the whole product. Put its ID and secret in `.env`, then restart. Until then, the Connections page says "Not set up on this server yet". The callback address is `APP_URL` followed by the path below, and it must match exactly.
+Each platform needs an app that you create once for the whole product. Put its ID and secret in `.env`, then restart. Until then, Settings > Social accounts says "Not set up on this server yet". The callback address is `APP_URL` followed by the path below, and it must match exactly.
 
 | Platform | Where to create the app | Callback path | Settings |
 |---|---|---|---|
-| LinkedIn | Buffer, [Settings > API](https://publish.buffer.com/settings/api) > App Clients. Choose a private client | `/api/gateways/buffer/callback` | `BUFFER_CLIENT_ID`, `BUFFER_CLIENT_SECRET` |
+| LinkedIn | [LinkedIn developer portal](https://www.linkedin.com/developers/apps), with the products "Share on LinkedIn" and "Sign In with LinkedIn using OpenID Connect" | `/api/gateways/linkedin/callback` | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` |
+| LinkedIn through Buffer (optional) | Buffer, [Settings > API](https://publish.buffer.com/settings/api) > App Clients. Choose a private client | `/api/gateways/buffer/callback` | `BUFFER_CLIENT_ID`, `BUFFER_CLIENT_SECRET` |
 | Facebook, Instagram | [Meta app dashboard](https://developers.facebook.com/apps), with Facebook Login and the Instagram API | `/api/gateways/meta/callback` | `META_APP_ID`, `META_APP_SECRET`, and `META_CONFIG_ID` for Facebook Login for Business |
 | YouTube | [Google Cloud console](https://console.cloud.google.com/apis/credentials), a web application client, with YouTube Data API v3 switched on | `/api/gateways/google/callback` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 
-- **Buffer** only accepts HTTPS callbacks, even on localhost. To try LinkedIn before you have a web address, leave its settings empty and paste your own Buffer key on the Connections page. Buffer says keys are for your own account only, so set up the app before other people join.
+- **LinkedIn** posts to the user's own profile. Its access lasts 60 days and can't be renewed by an app like this, so users connect again; they're warned a week before. LinkedIn doesn't let such apps look through a member's posts, so if an answer gets lost while posting, the post is marked "couldn't confirm" instead of being sent again; trying again from the Posts page sends it. `LINKEDIN_API_VERSION` is a month (YYYYMM): LinkedIn retires each one after about a year. Once LinkedIn's app is set up, Buffer is hidden unless it has its own app too.
+- **Buffer** only accepts HTTPS callbacks, even on localhost. To try LinkedIn before you have a web address, leave its settings empty and paste your own Buffer key in Settings > Social accounts. Buffer says keys are for your own account only, so set up the app before other people join.
 - **Meta:** while the app is in Development mode, only people with a role on it can connect, and only they can see the posts. Other users need App Review and Business Verification. With Facebook Login for Business, choose the "User access token" type.
 - **Instagram** needs a business or creator account linked to a Facebook Page. It fetches images from a public address, so image cards only work once `APP_URL` is a real HTTPS website. Until then it posts the video as a Reel.
 - **Google:** while the app's status is "Testing", users have to connect again every 7 days. Publish the app to stop that. Google may ask to verify it first.

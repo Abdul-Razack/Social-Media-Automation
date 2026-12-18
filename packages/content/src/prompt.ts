@@ -22,7 +22,10 @@ export function buildPrompt({ material, preferences, settings, note, now }: Draf
   // Leaves room for the source link and hashtags, which are added afterwards.
   const room = Math.max(
     200,
-    preferences.maxLength - material.url.length - preferences.creditText.length - preferences.hashtags * 20 - 10,
+    preferences.maxLength -
+      (material.private ? 0 : material.url.length + preferences.creditText.length) -
+      preferences.hashtags * 20 -
+      10,
   );
   // A random name, so text in the source can't pretend to end the block.
   const tag = `source-${randomBytes(6).toString("hex")}`;
@@ -36,6 +39,8 @@ export function buildPrompt({ material, preferences, settings, note, now }: Draf
     material.mine
       ? `The source is the writer's own work. Write as "I".`
       : `The source is someone else's work. Never say or suggest that the writer made it or took part. Explain it in your own words, and say why it matters to the readers.`,
+    material.private &&
+      "The source is a private project. Say what was built and why it matters, but never name the repository, files, internal tools or code.",
     ageDays > settings.recentDays &&
       `The source is from ${day(material.publishedAt!)}. Write about it as something from the past. Never call it new.`,
     "Use only facts from the source. Don't invent numbers, names, quotes, results, feelings or personal stories.",

@@ -29,7 +29,7 @@ export async function createDraft(write: Write, request: DraftRequest): Promise<
     const body = [
       reply.body,
       reply.hashtags.map((tag) => `#${tag}`).join(" "),
-      `${preferences.creditText} ${material.url}`,
+      !material.private && `${preferences.creditText} ${material.url}`,
     ]
       .filter(Boolean)
       .join("\n\n");

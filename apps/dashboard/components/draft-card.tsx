@@ -3,15 +3,23 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { Button, Field, Notice, TextArea } from "@/components/ui";
+import { Icon } from "@/components/icons";
+import { actionStyles, Avatar, Badge, Button, dialogStyles, Field, Notice, TextArea } from "@/components/ui";
 import { useSubmit } from "@/components/use-submit";
 import { api, ApiError } from "@/lib/api";
 import type { Post } from "@/lib/server";
 
-const linkStyles = "py-2 text-sm underline underline-offset-4 disabled:opacity-60";
+function statusOf(post: Post) {
+  if (post.writing === "writing") return { tone: "accent" as const, text: "Writing…" };
+  if (post.writing === "failed") return { tone: "danger" as const, text: "Couldn't write" };
+  if (post.status === "approved") return { tone: "success" as const, text: "Approved" };
+  if (post.status === "skipped") return { tone: "neutral" as const, text: "Skipped" };
+  if (post.problems.length > 0) return { tone: "warning" as const, text: "Check before posting" };
+  return { tone: "accent" as const, text: post.status === "awaiting_approval" ? "In this week's review" : "Ready for review" };
+}
 
-/** `time` is when an approved post goes out or went out, ready to read. */
-export function DraftCard({ post, time }: { post: Post; time?: string }) {
+/** Shown the way it will look on a feed. `time` is when an approved post goes out or went out, ready to read. */
+export function DraftCard({ post, author, time }: { post: Post; author: string; time?: string }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState<"read" | "edit" | "rewrite">("read");
@@ -51,122 +59,136 @@ export function DraftCard({ post, time }: { post: Post; time?: string }) {
   const version = encodeURIComponent(post.updatedAt);
   const isWriting = post.writing === "writing";
   const isOpen = post.status === "draft" || post.status === "awaiting_approval";
+  const status = statusOf(post);
 
   return (
-    <li className="grid grid-cols-1 gap-4 rounded-lg border border-line bg-surface p-5">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-muted">
-        {post.source ? (
-          <a href={post.source.url} target="_blank" rel="noreferrer" className="min-w-0 truncate hover:underline">
-            From: {title}
-          </a>
-        ) : (
-          <span>{isWriting ? "Reading the source…" : title}</span>
+    <li className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+      <div className="grid gap-4 p-5 sm:p-6">
+        <div className="flex items-start gap-3">
+          <Avatar name={author} className="size-11 text-base" />
+          <div className="grid min-w-0 flex-1 gap-0.5">
+            <span className="font-semibold">{author}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+              {post.source ? (
+                <a href={post.source.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1 hover:text-ink hover:underline">
+                  <Icon name="link" className="size-3" />
+                  <span className="truncate">{title}</span>
+                </a>
+              ) : (
+                <span>{isWriting ? "Reading the source…" : title}</span>
+              )}
+            </span>
+          </div>
+          <Badge tone={status.tone} dot>
+            {status.text}
+          </Badge>
+        </div>
+
+        {post.status === "approved" && (
+          <Notice tone="success">
+            {time ?? "Approved, and waiting for an account to post to."} <Link href="/posts?tab=scheduled">See what&apos;s scheduled</Link>
+          </Notice>
         )}
-        {post.writtenBy && <span className="sm:ml-auto">{post.writtenBy}</span>}
+        {isWriting && (
+          <div role="status" className="grid gap-2" aria-label="Writing this draft. It usually takes less than a minute.">
+            <span className="h-3 w-11/12 animate-pulse rounded bg-subtle motion-reduce:animate-none" />
+            <span className="h-3 w-4/5 animate-pulse rounded bg-subtle motion-reduce:animate-none" />
+            <span className="h-3 w-2/3 animate-pulse rounded bg-subtle motion-reduce:animate-none" />
+            <span className="pt-1 text-sm text-muted">Writing this draft. It usually takes less than a minute.</span>
+          </div>
+        )}
+        {!isWriting && post.error && <Notice tone="error">{post.error}</Notice>}
+
+        {text && !isWriting && mode === "edit" && <EditDraft post={post} onClose={() => setMode("read")} />}
+        {text && !isWriting && mode !== "edit" && (
+          <>
+            <p className="max-w-prose leading-relaxed break-words whitespace-pre-wrap">{text}</p>
+            {post.cardText && (
+              <div className="grid gap-2">
+                {/* eslint-disable-next-line @next/next/no-img-element -- private, and already the right size */}
+                <img
+                  src={`/api/posts/${post.id}/card.jpg?v=${version}`}
+                  alt={`Quote card: ${post.cardText}`}
+                  loading="lazy"
+                  className="w-full max-w-sm rounded-xl border border-line"
+                />
+                <div className="flex gap-1">
+                  <a href={`/api/posts/${post.id}/card.jpg?v=${version}`} target="_blank" className={actionStyles}>
+                    <Icon name="image" /> Image
+                  </a>
+                  <a href={`/api/posts/${post.id}/video.mp4?v=${version}`} target="_blank" className={actionStyles}>
+                    <Icon name="video" /> Video
+                  </a>
+                </div>
+              </div>
+            )}
+            {isOpen && post.hooks.length > 1 && (
+              <details className="group rounded-lg border border-line">
+                <summary className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-accent">
+                  <Icon name="sparkles" /> Try another opening line
+                </summary>
+                <ul className="grid gap-1 px-2 pb-2">
+                  {post.hooks.filter((hook) => hook !== post.hook).map((hook) => (
+                    <li key={hook}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => run(() => api("PATCH", `/api/posts/${post.id}`, { hook }))}
+                        className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-subtle disabled:opacity-60"
+                      >
+                        {hook}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {post.problems.length > 0 && (
+              <Notice tone="warning">
+                <p className="font-semibold">Check before posting</p>
+                <ul className="list-disc pl-5">
+                  {post.problems.map((problem) => (
+                    <li key={problem}>{problem}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+          </>
+        )}
+
+        {mode === "rewrite" && !isWriting && <RewriteDraft post={post} onClose={() => setMode("read")} />}
+        {error && <Notice tone="error">{error}</Notice>}
       </div>
 
-      {post.status === "approved" && (
-        <p className="text-sm">
-          {time ?? "Approved, and waiting for an account to post to."}{" "}
-          <Link href="/schedule" className="text-accent underline underline-offset-4">
-            See the schedule
-          </Link>
-        </p>
-      )}
-      {isWriting && (
-        <p role="status" className="animate-pulse text-muted motion-reduce:animate-none">
-          Writing this draft. It usually takes less than a minute.
-        </p>
-      )}
-      {!isWriting && post.error && <Notice tone="error">{post.error}</Notice>}
-
-      {text && !isWriting && (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-[minmax(0,1fr)_15rem]">
-          {mode === "edit" ? (
-            <EditDraft post={post} onClose={() => setMode("read")} />
-          ) : (
-            <div className="grid grid-cols-1 content-start gap-4">
-              <p className="max-w-prose break-words whitespace-pre-wrap">{text}</p>
-              {isOpen && post.hooks.length > 1 && (
-                <details>
-                  <summary className="w-fit cursor-pointer py-1 text-sm text-accent">Try another opening line</summary>
-                  <ul className="grid gap-1 pt-2">
-                    {post.hooks.filter((hook) => hook !== post.hook).map((hook) => (
-                      <li key={hook}>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => run(() => api("PATCH", `/api/posts/${post.id}`, { hook }))}
-                          className="w-full rounded-md border border-line px-3 py-2 text-left text-sm hover:bg-canvas disabled:opacity-60"
-                        >
-                          {hook}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              {post.problems.length > 0 && (
-                <div className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
-                  <p className="font-medium">Check before posting</p>
-                  <ul className="list-disc pl-5">
-                    {post.problems.map((problem) => (
-                      <li key={problem} className="break-words">
-                        {problem}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-          {post.cardText && (
-            <div className="grid max-w-60 content-start gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- private, and already the right size */}
-              <img
-                src={`/api/posts/${post.id}/card.jpg?v=${version}`}
-                alt={`Quote card: ${post.cardText}`}
-                loading="lazy"
-                className="w-full rounded-md border border-line"
-              />
-              <div className="flex gap-4">
-                <a href={`/api/posts/${post.id}/card.jpg?v=${version}`} target="_blank" className={linkStyles}>
-                  Open image
-                </a>
-                <a href={`/api/posts/${post.id}/video.mp4?v=${version}`} target="_blank" className={linkStyles}>
-                  Open video
-                </a>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {mode === "rewrite" && !isWriting && <RewriteDraft post={post} onClose={() => setMode("read")} />}
-      {error && <Notice tone="error">{error}</Notice>}
-
       {mode === "read" && (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-4">
+        <div className="flex flex-wrap items-center gap-2 border-t border-line bg-subtle/60 px-5 py-3 sm:px-6">
           {post.writing === "ready" && isOpen && (
-            <div className="flex gap-2">
-              <Button disabled={busy} onClick={() => decide("approved")} aria-label={`Approve: ${title}`}>
+            <>
+              <Button size="sm" icon="check" disabled={busy} onClick={() => decide("approved")} aria-label={`Approve: ${title}`}>
                 Approve
               </Button>
-              <Button variant="quiet" disabled={busy} onClick={() => decide("skipped")} aria-label={`Skip: ${title}`}>
+              <Button size="sm" variant="quiet" disabled={busy} onClick={() => decide("skipped")} aria-label={`Skip: ${title}`}>
                 Skip
               </Button>
-            </div>
+            </>
           )}
           {!isOpen && (
-            <Button variant="quiet" disabled={busy} onClick={() => decide("reopen")} aria-label={`Undo: ${title}`}>
+            <Button size="sm" variant="quiet" disabled={busy} onClick={() => decide("reopen")} aria-label={`Undo: ${title}`}>
               {post.status === "approved" ? "Undo approval" : "Bring it back"}
             </Button>
           )}
-          {text && !isWriting && (
-            <>
-              {isOpen && <button type="button" onClick={() => setMode("edit")} aria-label={`Edit draft: ${title}`} className={linkStyles}>
-                Edit
-              </button>}
+          <div className="ml-auto flex flex-wrap items-center gap-0.5">
+            {text && !isWriting && isOpen && (
+              <button type="button" onClick={() => setMode("edit")} aria-label={`Edit draft: ${title}`} className={actionStyles}>
+                <Icon name="pen" /> Edit
+              </button>
+            )}
+            {!isWriting && isOpen && (
+              <button type="button" onClick={() => setMode("rewrite")} aria-label={`Rewrite draft: ${title}`} className={actionStyles}>
+                <Icon name="refresh" /> {text ? "Rewrite" : "Try again"}
+              </button>
+            )}
+            {text && !isWriting && (
               <button
                 type="button"
                 onClick={() =>
@@ -175,33 +197,25 @@ export function DraftCard({ post, time }: { post: Post; time?: string }) {
                     () => setError("Your browser didn't allow copying. Select the text instead."),
                   )
                 }
-                className={linkStyles}
+                className={actionStyles}
               >
-                {copied ? "Copied" : "Copy text"}
+                <Icon name={copied ? "check" : "copy"} /> {copied ? "Copied" : "Copy"}
               </button>
-            </>
-          )}
-          {!isWriting && isOpen && (
-            <button type="button" onClick={() => setMode("rewrite")} aria-label={`Rewrite draft: ${title}`} className={linkStyles}>
-              {text ? "Rewrite" : "Try again"}
+            )}
+            <button
+              type="button"
+              onClick={() => dialog.current?.showModal()}
+              aria-label={`Delete draft: ${title}`}
+              title="Delete"
+              className={`${actionStyles} hover:text-danger`}
+            >
+              <Icon name="trash" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => dialog.current?.showModal()}
-            aria-label={`Delete draft: ${title}`}
-            className={`${linkStyles} ml-auto text-danger`}
-          >
-            Delete
-          </button>
+          </div>
         </div>
       )}
 
-      <dialog
-        ref={dialog}
-        aria-label="Delete this draft?"
-        className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-lg border border-line bg-surface p-5 text-ink backdrop:bg-black/50"
-      >
+      <dialog ref={dialog} aria-label="Delete this draft?" className={dialogStyles}>
         <div className="grid gap-4">
           <p className="text-lg font-semibold">Delete this draft?</p>
           <p className="text-sm text-muted">
@@ -253,7 +267,7 @@ function EditDraft({ post, onClose }: { post: Post; onClose: () => void }) {
         <Button type="submit" disabled={busy}>
           {busy ? "Saving…" : "Save"}
         </Button>
-        <Button type="button" variant="quiet" onClick={onClose}>
+        <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
       </div>
@@ -269,7 +283,7 @@ function RewriteDraft({ post, onClose }: { post: Post; onClose: () => void }) {
     onClose();
   });
   return (
-    <form method="post" onSubmit={onSubmit} className="grid gap-3 border-t border-line pt-4">
+    <form method="post" onSubmit={onSubmit} className="grid gap-3 rounded-xl border border-line bg-subtle/60 p-4">
       <Field
         id={`note-${post.id}`}
         label="What should change? (optional)"
@@ -280,10 +294,10 @@ function RewriteDraft({ post, onClose }: { post: Post; onClose: () => void }) {
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="flex gap-2">
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" icon="sparkles" disabled={busy}>
           {busy ? "Starting…" : "Write it again"}
         </Button>
-        <Button type="button" variant="quiet" onClick={onClose}>
+        <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
       </div>

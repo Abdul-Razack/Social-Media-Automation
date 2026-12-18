@@ -3,7 +3,7 @@ export const SOURCE_TYPES = [
   {
     id: "github",
     name: "GitHub repo",
-    description: "Releases, merged pull requests, commits and the README of a public repo.",
+    description: "Releases, merged pull requests, commits and the README of a repo. A private repo needs your own GitHub token, saved below.",
     addressLabel: "Repo link",
     placeholder: "https://github.com/owner/repo",
   },

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Icon } from "@/components/icons";
 import { TimeZoneSelect } from "@/components/time-zone";
 import { inputStyles } from "@/components/ui";
 
@@ -17,24 +18,17 @@ export const readTimes = (form: FormData) => ({
   timeZone: form.get("timeZone"),
 });
 
-/** The days and times posts go out. Used by the plan and the schedule. */
+/** The days and times posts go out. */
 export function TimesFields({
   settings,
   maxTimes,
   timeZones,
-  onTimesChange,
 }: {
   settings: { weekdays: number[]; times: string[]; timeZone: string };
   maxTimes: number;
   timeZones: string[];
-  /** Called with the number of times after one is added or removed. */
-  onTimesChange?: (total: number) => void;
 }) {
   const [times, setTimes] = useState(settings.times.map((time, id) => ({ id, time })));
-  const change = (next: typeof times) => {
-    setTimes(next);
-    onTimesChange?.(next.length);
-  };
   return (
     <>
       <fieldset className="grid gap-1.5">
@@ -43,9 +37,9 @@ export function TimesFields({
           {days.map(({ id, name }) => (
             <label
               key={id}
-              className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-line px-3 text-sm has-checked:border-accent has-checked:bg-accent-soft"
+              className="grid h-10 min-w-12 cursor-pointer place-items-center rounded-lg border border-line bg-surface px-3 text-sm font-medium text-muted shadow-card transition-colors has-checked:border-accent has-checked:bg-accent has-checked:text-on-accent has-focus-visible:ring-3 has-focus-visible:ring-accent/30"
             >
-              <input type="checkbox" name="weekday" value={id} defaultChecked={settings.weekdays.includes(id)} className="size-4 accent-accent" />
+              <input type="checkbox" name="weekday" value={id} defaultChecked={settings.weekdays.includes(id)} className="sr-only" />
               {name}
             </label>
           ))}
@@ -55,16 +49,16 @@ export function TimesFields({
         <fieldset className="grid content-start gap-2">
           <legend className="pb-1.5 text-sm font-medium">Times</legend>
           {times.map(({ id, time }, index) => (
-            <div key={id} className="flex items-center gap-3">
+            <div key={id} className="flex items-center gap-2">
               <input type="time" name="time" aria-label={`Time ${index + 1}`} defaultValue={time} required className={inputStyles} />
               {times.length > 1 && (
                 <button
                   type="button"
-                  onClick={() => change(times.filter((other) => other.id !== id))}
+                  onClick={() => setTimes(times.filter((other) => other.id !== id))}
                   aria-label={`Remove time ${index + 1}`}
-                  className="py-2 text-sm text-danger underline underline-offset-4"
+                  className="grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
                 >
-                  Remove
+                  <Icon name="close" />
                 </button>
               )}
             </div>
@@ -72,10 +66,10 @@ export function TimesFields({
           {times.length < maxTimes && (
             <button
               type="button"
-              onClick={() => change([...times, { id: Math.max(...times.map(({ id }) => id)) + 1, time: "" }])}
-              className="w-fit py-2 text-sm text-accent underline underline-offset-4"
+              onClick={() => setTimes([...times, { id: Math.max(...times.map(({ id }) => id)) + 1, time: "" }])}
+              className="flex w-fit items-center gap-1.5 py-1 text-sm font-medium text-accent hover:underline"
             >
-              Add a time
+              <Icon name="plus" /> Add a time
             </button>
           )}
         </fieldset>

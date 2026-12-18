@@ -9,6 +9,8 @@ export interface Material {
   publishedAt: Date | null;
   /** The user's own work, so the post may say "I". */
   mine: boolean;
+  /** From a private repo. Readers couldn't open its link, so the post has none. */
+  private?: boolean;
 }
 
 export interface ContentSettings {
