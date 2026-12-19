@@ -3,7 +3,10 @@ import { Queue, Worker } from "bullmq";
 import { cleanUpExpired } from "./cleanup.ts";
 import { connectRedis } from "./redis.ts";
 
-/** Starts the queue for housekeeping jobs. Cleanup runs every night at 03:00 UTC. */
+/**
+ * Starts the queue for housekeeping jobs. Expired logins are cleaned up every night at
+ * 03:00 UTC; cards, videos and screenshots no unpublished post needs, every hour.
+ */
 export async function startMaintenance(options: {
   db: Db;
   redisUrl: string;
@@ -22,7 +25,11 @@ export async function startMaintenance(options: {
       removeOnFail: 100,
     },
   });
-  const worker = new Worker(name, async () => ({ ...(await cleanUpExpired(options.db)), media: (await options.pruneMedia?.()) ?? 0 }), { connection });
+  const worker = new Worker(
+    name,
+    async (job) => (job.name === "prune-media" ? { media: (await options.pruneMedia?.()) ?? 0 } : cleanUpExpired(options.db)),
+    { connection },
+  );
   worker.on("completed", (job, result) => console.log(`${job.name} finished:`, result));
   worker.on("failed", (job, error) => console.error(`${job?.name} failed:`, error.message));
   worker.on("error", (error) => console.error("Worker error:", error.message));
@@ -32,6 +39,7 @@ export async function startMaintenance(options: {
     { pattern: "0 3 * * *", tz: "UTC" },
     { name: "clean-up-expired" },
   );
+  await queue.upsertJobScheduler("prune-media", { pattern: "20 * * * *", tz: "UTC" }, { name: "prune-media" });
   await worker.waitUntilReady();
 
   return {

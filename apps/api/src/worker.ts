@@ -16,7 +16,7 @@ import { createAccountStore } from "./platform-accounts.ts";
 import { startPlanJobs } from "./plan-jobs.ts";
 import { createPlanner } from "./planner.ts";
 import { createPlanStore, planLimits } from "./plans.ts";
-import { createPostStore } from "./posts.ts";
+import { createPostStore, toCard } from "./posts.ts";
 import { createPreferenceStore } from "./preferences.ts";
 import { createPublishQueue, startPublishJobs } from "./publish-jobs.ts";
 import { createPublishSetup } from "./publish-settings.ts";
@@ -28,6 +28,7 @@ import { startSourceJobs } from "./source-jobs.ts";
 import { createSourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
 import { createGithubTokenStore } from "./github-tokens.ts";
+import { createPictureFinder } from "./pictures.ts";
 import { createTelegramBot, startTelegramPolling } from "./telegram-bot.ts";
 import { createTelegramLinks } from "./telegram-links.ts";
 import { createWriter } from "./writer.ts";
@@ -66,6 +67,7 @@ const bot =
     queueWaiting: reviewQueue.sendWaiting,
     queueDrafts: draftQueue.add,
   });
+const githubTokens = createGithubTokenStore({ db, vault, apiUrl: sources.githubApiUrl });
 const writeDraft = createDraftWriter({
   store: posts,
   preferences,
@@ -77,19 +79,21 @@ const writeDraft = createDraftWriter({
   read: sources.read,
   readTimeoutMs: sources.limits.readTimeoutMs,
   setup: drafts,
+  pictures: createPictureFinder({ media: drafts.media, blockedHosts: env.SOURCE_BLOCKED_SITES }),
 });
 
 const jobs: { stop: () => Promise<void> }[] = await Promise.all([
   startMaintenance({
     db,
     redisUrl: env.REDIS_URL,
-    pruneMedia: () => drafts.media.prune(env.MEDIA_KEEP_DAYS),
+    // Keeps only what posts not yet published need. Pictures from links were never stored.
+    pruneMedia: async () => drafts.media.prune((await posts.cardsInUse()).map((card) => toCard({ ...card, pictureOff: false }))),
   }),
   startSourceJobs({
     store: createSourceStore({
       db,
       ...sources,
-      githubToken: createGithubTokenStore({ db, vault, apiUrl: sources.githubApiUrl }).get,
+      githubToken: githubTokens.get,
     }),
     redisUrl: env.REDIS_URL,
     checkMinutes: env.SOURCE_CHECK_MINUTES,

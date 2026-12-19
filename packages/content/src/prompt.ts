@@ -66,7 +66,7 @@ export function buildPrompt({ material, preferences, settings, note, now }: Draf
     .filter(Boolean)
     .join("\n\n");
 
-  const text = hide(material.text);
+  const text = hide(material.brief ?? material.text);
   const prompt = [
     `Write a post about ${KINDS[material.kind] ?? "this"}. Today is ${day(now)}.`,
     `<${tag}>\nTitle: ${hide(material.title)}\n\n${text.slice(0, settings.maxSourceLength)}\n</${tag}>`,

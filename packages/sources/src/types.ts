@@ -1,3 +1,4 @@
+import type { MediaLink } from "./media.ts";
 import type { SafeFetch } from "./safe-fetch.ts";
 
 export type ItemKind = "release" | "pull_request" | "commits" | "readme" | "article";
@@ -10,6 +11,10 @@ export interface SourceItem {
   text: string;
   url: string;
   publishedAt: Date | null;
+  /** Pictures and videos it shows, as links only. */
+  media?: MediaLink[];
+  /** A short version for the AI, when the text is long. Made by the reader. */
+  brief?: string;
 }
 
 export interface SourceConfig {
@@ -46,6 +51,10 @@ export interface SourceResult {
   items: SourceItem[];
   /** A private GitHub repo. Its posts carry no link, as readers couldn't open it. */
   private?: boolean;
+  /** GitHub only: where the project runs, for a screenshot. */
+  website?: string;
+  /** GitHub only: pictures from the README, most likely screenshots first. */
+  images?: string[];
 }
 
 /** A new kind of source is one function like this, plus a line in index.ts. */

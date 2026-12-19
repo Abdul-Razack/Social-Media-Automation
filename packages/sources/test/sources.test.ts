@@ -3,7 +3,9 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readEntries } from "../src/feed.ts";
 import { parseRepo } from "../src/github.ts";
-import { createSafeFetch, createSourceReader, type SafeFetch, type SourceErrorKind } from "../src/index.ts";
+import {
+  BRIEF_LENGTH, createSafeFetch, createSourceReader, htmlMedia, makeBrief, markdownMedia, type SafeFetch, type SourceErrorKind,
+} from "../src/index.ts";
 import { isPublicAddress } from "../src/safe-fetch.ts";
 import { htmlToText, markdownToText, webLink } from "../src/text.ts";
 
@@ -106,7 +108,8 @@ function fakeWeb(pages: Record<string, unknown>) {
     const { status = 200, body = page, type = "text/html", headers = {} } =
       typeof page === "object" && page !== null && ("body" in page || "status" in page) ? (page as any) : {};
     const all = new Headers({ "content-type": type, ...headers });
-    return { status, url, headers: all, text: typeof body === "string" ? body : JSON.stringify(body) };
+    const text = typeof body === "string" ? body : JSON.stringify(body);
+    return { status, url, headers: all, text, bytes: new TextEncoder().encode(text) };
   };
   return { read: createSourceReader({ fetch, settings }), calls };
 }
@@ -187,9 +190,56 @@ describe("github", () => {
     expect(result.items.length).toBeGreaterThan(0);
   });
 
+  it("keeps the pictures and videos of each item as links, except in a private repo", async () => {
+    const withMedia = {
+      ...pages,
+      [`${api}/pulls`]: [{ ...pages[`${api}/pulls`][0], body: 'Adds invoices\n\n<img width="900" alt="Invoice screen" src="https://github.com/user-attachments/assets/abc">\n\nhttps://github.com/user-attachments/assets/def\n' }],
+    };
+    const pull = (await fakeWeb(withMedia).read("github", config, { now: NOW })).items.find((item) => item.externalId === "pull:5")!;
+    expect(pull.media).toEqual([
+      { url: "https://github.com/user-attachments/assets/abc", kind: "image", alt: "Invoice screen" },
+      { url: "https://github.com/user-attachments/assets/def", kind: "video" },
+    ]);
+    const hidden = await fakeWeb({ ...withMedia, [api]: { ...repo, private: true } }).read("github", config, { now: NOW, githubToken: "t" });
+    expect(hidden.items.every((item) => item.media?.length === 0)).toBe(true);
+  });
+
   it("gives the same answer for a missing repo as for a private one", async () => {
     expect(await kindOf(fakeWeb({}).read("github", config, { now: NOW }))).toBe("repo_not_found");
     expect((await fakeWeb(pages).read("github", config, { now: NOW, githubToken: "t" })).private).toBeUndefined();
+  });
+
+  it("finds the project's website and README screenshots, and skips badges", async () => {
+    const readme = [
+      "# ERP", "![build](https://img.shields.io/badge/build-passing-green.svg)",
+      "![Dashboard screenshot](docs/dashboard.png)", "![diagram](./docs/flow.png)",
+      '<p><img alt="Home page" src="https://github.com/acme/erp/blob/main/shots/home.jpg" width="600"></p>',
+      "![logo](logo.png)", "[![Deploy](https://vercel.com/button)](https://vercel.com/new)",
+    ].join("\n");
+    const web = fakeWeb({ ...pages, [api]: { ...repo, homepage: "erp.acme.test", default_branch: "main" }, [`${api}/readme`]: readme });
+    const result = await web.read("github", config, { now: NOW });
+    expect(result.website).toBe("https://erp.acme.test/");
+    expect(result.images).toEqual([
+      "https://raw.githubusercontent.com/acme/erp/main/docs/dashboard.png",
+      "https://raw.githubusercontent.com/acme/erp/main/shots/home.jpg",
+      "https://raw.githubusercontent.com/acme/erp/main/docs/flow.png",
+    ]);
+    expect(web.calls.some((url) => url.includes("deployments"))).toBe(false);
+  });
+
+  it("uses the latest production deployment when the repo has no website, and gets by without one", async () => {
+    const deployed = fakeWeb({
+      ...pages,
+      [`${api}/deployments`]: [{ id: 7 }],
+      [`${api}/deployments/7/statuses`]: [{ state: "success", environment_url: "https://erp-acme.vercel.app" }],
+    });
+    expect((await deployed.read("github", config, { now: NOW })).website).toBe("https://erp-acme.vercel.app/");
+    const refused = fakeWeb({ ...pages, [`${api}/deployments`]: { status: 403, body: {} } });
+    const result = await refused.read("github", config, { now: NOW });
+    expect(result.website).toBeUndefined();
+    expect(result.items.length).toBeGreaterThan(0);
+    expect((await fakeWeb({ ...pages, [api]: { ...repo, homepage: "https://github.com/acme/erp" } }).read("github", config, { now: NOW })).website)
+      .toBeUndefined();
   });
 
   it("recognises GitHub's hourly limit", async () => {
@@ -254,6 +304,17 @@ describe("web pages", () => {
   const article = `<html><head><title>My post</title><meta property="article:published_time" content="2026-12-01T00:00:00Z"></head><body><nav>Menu</nav><article><h1>My post</h1>${"<p>This paragraph has enough words to count as a real article for readers.</p>".repeat(8)}</article></body></html>`;
   const read = (pages: Record<string, unknown>) => fakeWeb(pages).read("page", { address, maxAgeDays: 30 }, { now: NOW });
 
+  it("keeps the page's share picture and the article's pictures as links", async () => {
+    const withPictures = article
+      .replace("</head>", '<meta property="og:image" content="/img/cover.jpg"></head>')
+      .replace("</article>", '<img src="/img/screen.png" alt="The new screen"><img src="/pixel.gif" width="1"></article>');
+    const { items } = await read({ [address]: withPictures });
+    expect(items[0]!.media).toEqual([
+      { url: "https://site.test/img/screen.png", kind: "image", alt: "The new screen" },
+      { url: "https://site.test/img/cover.jpg", kind: "image", alt: "Main picture" },
+    ]);
+  });
+
   it("keeps the article and drops the menu", async () => {
     const { items } = await read({ [address]: article });
     expect(items[0]).toMatchObject({ title: "My post", url: address, publishedAt: new Date("2026-12-01T00:00:00Z") });
@@ -285,4 +346,60 @@ it("cleans text and links", () => {
   expect(htmlToText("<p>One</p><p>Two &amp; three</p>\u0000")).toBe("One\nTwo & three");
   expect(webLink("javascript:alert(1)")).toBeNull();
   expect(webLink("data:text/html,x")).toBeNull();
+});
+
+describe("pictures and videos as links", () => {
+  it("finds video demos and a video's still, and leaves out badges and logos", () => {
+    const markdown = [
+      "![logo](docs/logo.png)", "[![CI](https://x.test/ci.svg)](https://x.test)",
+      "[Watch the demo](https://www.youtube.com/watch?v=abc123XYZ)",
+      "![Dashboard](docs/dashboard.png)",
+    ].join("\n");
+    expect(markdownMedia(markdown, "https://raw.githubusercontent.com/a/b/main/")).toEqual([
+      { url: "https://raw.githubusercontent.com/a/b/main/docs/dashboard.png", kind: "image", alt: "Dashboard" },
+      { url: "https://img.youtube.com/vi/abc123XYZ/maxresdefault.jpg", kind: "image", alt: "Watch the demo" },
+      { url: "https://www.youtube.com/watch?v=abc123XYZ", kind: "video", alt: "Watch the demo" },
+    ]);
+  });
+
+  it("reads a page's links from the site's root, and a README's from the repo's root", () => {
+    expect(htmlMedia('<img src="/api/shot.png" alt="Screen">', "https://a.test/blog/post")[0]!.url).toBe("https://a.test/api/shot.png");
+    expect(htmlMedia('<img src="shot.png" alt="Screen">', "https://a.test/blog/post")[0]!.url).toBe("https://a.test/blog/shot.png");
+    expect(markdownMedia("![Screen](/docs/shot.png)", "https://raw.githubusercontent.com/a/b/main/")[0]!.url)
+      .toBe("https://raw.githubusercontent.com/a/b/main/docs/shot.png");
+  });
+
+  it("keeps only https links", () => {
+    expect(htmlMedia('<img src="http://a.test/x.png"><img src="data:image/png;base64,AA"><img src="javascript:x">', "https://a.test/")).toEqual([]);
+    expect(htmlMedia('<iframe src="https://evil.test/frame"></iframe><iframe src="https://www.youtube.com/embed/abc123XYZ"></iframe>', "https://a.test/"))
+      .toContainEqual({ url: "https://www.youtube.com/embed/abc123XYZ", kind: "video" });
+  });
+});
+
+describe("the short version for the AI", () => {
+  it("isn't made for short text without pictures", () => {
+    expect(makeBrief("A short note.")).toBeUndefined();
+  });
+
+  it("keeps the opening, numbers and points, drops code, and stays short", () => {
+    const text = [
+      "Billing ERP for optical stores.", "It handles prescriptions and stock.",
+      ...Array.from({ length: 60 }, (_, i) => `Filler sentence number words here that says little ${"really ".repeat(6)}`.replace("number", "")),
+      "$ pnpm install", "const total = items.reduce((a, b) => a + b, 0);", "| col | col |",
+      "Cut billing time from 9 minutes to 3.", "- Works offline",
+    ].join("\n");
+    const brief = makeBrief(text)!;
+    expect(brief.length).toBeLessThanOrEqual(BRIEF_LENGTH);
+    expect(brief.startsWith("Billing ERP for optical stores.\nIt handles prescriptions and stock.")).toBe(true);
+    expect(brief).toContain("Cut billing time from 9 minutes to 3.");
+    expect(brief).toContain("- Works offline");
+    expect(brief).not.toMatch(/pnpm install|reduce|\| col/);
+    // Every line is the source's own.
+    for (const line of brief.split("\n")) expect(text).toContain(line);
+  });
+
+  it("says what the pictures show", () => {
+    expect(makeBrief("Short.", [{ url: "https://a.test/s.png", kind: "image", alt: "Invoice screen" }]))
+      .toBe("Short.\n\nPictures in the source: Invoice screen.");
+  });
 });

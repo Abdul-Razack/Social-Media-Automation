@@ -2,6 +2,7 @@ import { parseFeed } from "feedsmith";
 import { parseHTML } from "linkedom";
 import { SourceError } from "./errors.ts";
 import { checkStatus, type SafeResponse } from "./safe-fetch.ts";
+import { htmlMedia } from "./media.ts";
 import { htmlToText, oneLine, parseDate, webLink, withScheme } from "./text.ts";
 import type { ReadSource, SourceItem } from "./types.ts";
 
@@ -88,7 +89,7 @@ export const readFeed: ReadSource = async (config, context) => {
     const text = htmlToText(entry.html ?? "");
     const title = oneLine(htmlToText(entry.title ?? "")) || oneLine(text).slice(0, 100);
     if (!title) continue;
-    items.push({ externalId: entry.id || url, kind: "article", title, text, url, publishedAt });
+    items.push({ externalId: entry.id || url, kind: "article", title, text, url, publishedAt, media: htmlMedia(entry.html ?? "", url) });
   }
   items.sort((a, b) => Number(b.publishedAt) - Number(a.publishedAt));
 

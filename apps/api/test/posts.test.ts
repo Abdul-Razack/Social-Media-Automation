@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { eq, schema, sql } from "@social/db";
 import { AiError, type AiErrorKind, type GenerateRequest } from "@social/providers";
-import { SourceError, type SourceItem } from "@social/sources";
+import { makeBrief, SourceError, type SourceItem } from "@social/sources";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createConnectionStore } from "../src/connections.ts";
 import { startDraftJobs } from "../src/draft-jobs.ts";
 import { createDraftWriter, type DraftWriter } from "../src/draft-writer.ts";
 import { createPostStore, type PostStore } from "../src/posts.ts";
+import type { PictureHints } from "../src/pictures.ts";
 import { createPreferenceStore } from "../src/preferences.ts";
 import { createSchedule } from "../src/schedule.ts";
 import type { SourceSetup } from "../src/source-settings.ts";
@@ -24,7 +26,12 @@ const feeds: Record<string, SourceItem[]> = {};
 const pages: Record<string, string> = {};
 const read: SourceSetup["read"] = async (type, { address }) => {
   if (type !== "page") {
-    return { name: address, address, items: feeds[address] ?? [], ...(address.startsWith("private") && { private: true }) };
+    return {
+      // Like the real reader, which adds the short version.
+      name: address, address, items: (feeds[address] ?? []).map((item) => ({ ...item, brief: makeBrief(item.text, item.media) })),
+      ...(address.startsWith("private") && { private: true }),
+      ...(address.startsWith("shown") && { website: "https://shown.example", images: ["https://shown.example/s.png"] }),
+    };
   }
   const text = pages[address];
   if (!text) throw new SourceError("refused");
@@ -34,6 +41,10 @@ const read: SourceSetup["read"] = async (type, { address }) => {
 const answer = (body = "Planning first pays off.", extra: object = {}) =>
   JSON.stringify({ hooks: ["One.", "Two.", "Three."], body, hashtags: ["Azure"], cardText: "Plan first.", ...extra });
 const ai = { reply: answer(), fails: null as AiErrorKind | null, requests: [] as GenerateRequest[] };
+/** A pretend picture finder: it has a screenshot for any repo with a website. */
+const pictures = { saved: "", asked: [] as PictureHints[] };
+/** Pretend pictures on the web, by link. */
+const web: Record<string, Uint8Array> = {};
 
 let t: TestApp;
 let store: PostStore;
@@ -42,11 +53,17 @@ let asha: { cookie: string; id: string };
 let bilal: { cookie: string; id: string };
 
 beforeAll(async () => {
-  t = await startTestApp({ read });
+  t = await startTestApp({ read, pictures: web });
   const preferences = createPreferenceStore(t.db, t.drafts.preferenceLimits);
   store = createPostStore({ db: t.db, preferences, setup: t.drafts, schedule: createSchedule({ db: t.db, limits: TEST_PUBLISHING }) });
   write = createDraftWriter({
     store, preferences, read, readTimeoutMs: TEST_LIMITS.readTimeoutMs, setup: t.drafts,
+    pictures: {
+      async find(_userId, hints) {
+        pictures.asked.push(hints);
+        return hints.website ? { picture: pictures.saved, pictureLabel: new URL(hints.website).hostname } : null;
+      },
+    },
     writer: createWriter({
       store: createConnectionStore(t.db, t.vault),
       clients: {
@@ -68,12 +85,21 @@ beforeAll(async () => {
     return { cookie, id };
   };
   [asha, bilal] = [await join("Asha"), await join("Bilal")];
+  // Any real picture will do for a screenshot.
+  const shot = await t.drafts.media.card({ text: "Screen", name: "", background: "#ffffff", ink: "#000000", accent: "#ff0000", width: 1080, height: 1350 });
+  pictures.saved = (await t.drafts.media.savePicture(await readFile(shot)))!;
+  web["https://shown.example/s.png"] = await readFile(shot);
+  web["https://pics.example/team.jpg"] = await readFile(
+    await t.drafts.media.card({ text: "Team", name: "", background: "#c03030", ink: "#ffffff", accent: "#ffffff", width: 1080, height: 1080 }),
+  );
+  web["https://pics.example/tiny.png"] = new Uint8Array([1, 2, 3]);
 });
 afterAll(() => t.stop());
 beforeEach(async () => {
   await t.db.execute(sql`truncate sources, posts, preferences cascade`);
   for (const record of [feeds, pages]) for (const key of Object.keys(record)) delete record[key];
   Object.assign(ai, { reply: answer(), fails: null, requests: [] });
+  pictures.asked.length = 0;
   t.queued.length = 0;
 });
 
@@ -167,6 +193,19 @@ describe("writing", () => {
     expect(past.status).toBe(416);
   });
 
+  it("gives the AI the short version of a long source, and checks against the full text", async () => {
+    const filler = Array.from({ length: 80 }, (_, i) => `Background paragraph ${"words ".repeat(8)}line ${String.fromCharCode(97 + (i % 26))}.`).join("\n");
+    const long = `The team moved every server to Azure.\n${filler}\nIt took 12 days in the end.\n$ npm install everything`;
+    await addSource("long", [article("1", { text: long, media: [{ url: "https://site.test/screen.png", kind: "image", alt: "The new dashboard" }] })]);
+    await make();
+    const sent = ai.requests.at(-1)!.prompt;
+    expect(sent).toContain("The team moved every server to Azure.");
+    expect(sent).toContain("It took 12 days in the end.");
+    expect(sent).toContain("Pictures in the source: The new dashboard.");
+    expect(sent).not.toContain("npm install");
+    expect(sent.length).toBeLessThan(long.length / 2);
+  });
+
   it("follows the user's preferences and says whose work it is", async () => {
     await call("PUT", "/api/preferences", { tone: "Dry humour", language: "Tamil", bannedPhrases: ["pays off"] });
     await addSource("a", [article("1")], { mine: true });
@@ -256,6 +295,117 @@ describe("changing a draft", () => {
     await write(asha.id, post.id);
     expect(ai.requests.at(-1)!.prompt).toContain("Make it shorter");
     expect((await list()).posts[0].body).toContain("Shorter now.");
+  });
+
+  it("shows a real picture of the project when there is one, and lets the user switch to the quote card", async () => {
+    await addSource("plain", [article("1")]);
+    const [plain] = await make();
+    expect(plain.picture).toBeNull();
+    expect((await call("PATCH", `/api/posts/${plain.id}`, { picture: true })).json().post.picture).toBeNull();
+
+    await t.db.execute(sql`truncate sources, posts cascade`);
+    await addSource("shown-repo", [article("2")]);
+    const [post] = await make();
+    expect(post.picture).toBe(true);
+    expect(pictures.asked.at(-1)).toMatchObject({ website: "https://shown.example", images: ["https://shown.example/s.png"] });
+    const shown = (await call("GET", `/api/posts/${post.id}/card.jpg`)).text;
+
+    expect((await call("PATCH", `/api/posts/${post.id}`, { picture: false })).json().post.picture).toBe(false);
+    const quote = (await call("GET", `/api/posts/${post.id}/card.jpg`)).text;
+    expect(quote).not.toBe(shown);
+    expect((await call("PATCH", `/api/posts/${post.id}`, { picture: true })).json().post.picture).toBe(true);
+    expect((await call("GET", `/api/posts/${post.id}/card.jpg`)).text).toBe(shown);
+  });
+
+  it("keeps the picture, and the user's choice, when a post is rewritten", async () => {
+    await addSource("shown-repo", [article("1")]);
+    const [post] = await make();
+    await call("PATCH", `/api/posts/${post.id}`, { picture: false });
+    const asked = pictures.asked.length;
+    await call("POST", `/api/posts/${post.id}/rewrite`, {});
+    await write(asha.id, post.id);
+    expect((await list()).posts[0].picture).toBe(false);
+    expect(pictures.asked).toHaveLength(asked);
+  });
+
+  it("keeps the files of drafts, but not of skipped posts", async () => {
+    await addSource("a", [article("1"), article("2")]);
+    const [first, second] = await make({ count: 2 });
+    await t.db.update(schema.posts).set({ status: "skipped" }).where(eq(schema.posts.id, second.id));
+    const cards = await store.cardsInUse();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.text).toBe(first.cardText);
+  });
+
+  describe("its picture", () => {
+    const card = async (id: string) => (await call("GET", `/api/posts/${id}/card.jpg`)).text;
+    const setPicture = (id: string, body: object) => call("PUT", `/api/posts/${id}/picture`, body);
+
+    it("offers the source's pictures, and takes one from a link, the source or the web", async () => {
+      await addSource("shown-repo", [article("1")]);
+      const [post] = await make();
+      const choices = (await call("GET", `/api/posts/${post.id}/pictures`)).json();
+      expect(choices).toMatchObject({ pictures: [{ url: "https://shown.example/s.png" }], website: "https://shown.example" });
+
+      const before = await card(post.id);
+      const chosen = await setPicture(post.id, { link: "https://pics.example/team.jpg", label: "Our team" });
+      expect(chosen.status, chosen.text).toBe(200);
+      expect(chosen.json().post).toMatchObject({ picture: true, pictureLabel: "Our team" });
+      expect(await card(post.id)).not.toBe(before);
+
+      const refused = await setPicture(post.id, { link: "https://pics.example/tiny.png" });
+      expect(refused.status).toBe(422);
+      expect(refused.json().message).toMatch(/isn't a picture we can use/);
+      expect((await setPicture(post.id, { link: "http://pics.example/team.jpg" })).status).toBe(400);
+    });
+
+    it("can fill the card, show another part, or go back to the quote card", async () => {
+      await addSource("shown-repo", [article("1")]);
+      const [post] = await make();
+      const window = await card(post.id);
+      const full = (await setPicture(post.id, { style: "full", focus: "center" })).json().post;
+      expect(full).toMatchObject({ picture: true, pictureStyle: "full", pictureFocus: "center" });
+      const filled = await card(post.id);
+      expect(filled).not.toBe(window);
+      expect((await setPicture(post.id, { none: true })).json().post.picture).toBe(false);
+      expect(await card(post.id)).not.toBe(filled);
+      expect((await setPicture(post.id, { style: "full", show: true })).json().post.picture).toBe(true);
+      expect(await card(post.id)).toBe(filled);
+      expect((await setPicture(post.id, { link: "https://shown.example/s.png", none: true })).status).toBe(400);
+    });
+
+    it("takes the user's own upload, and refuses what isn't a picture", async () => {
+      await addSource("plain", [article("1")]);
+      const [post] = await make();
+      expect(post.picture).toBeNull();
+      const upload = (body: Uint8Array, type = "image/jpeg") =>
+        t.call("POST", `/api/posts/${post.id}/picture/upload`, { cookie: asha.cookie, body: Buffer.from(body), headers: { "content-type": type } });
+      const sent = await upload(web["https://pics.example/team.jpg"]!);
+      expect(sent.status, sent.text).toBe(200);
+      expect(sent.json().post.picture).toBe(true);
+      expect((await upload(new TextEncoder().encode("not a picture"))).status).toBe(422);
+      expect((await upload(new TextEncoder().encode("<svg/>"), "image/svg+xml")).status).toBe(415);
+      // Another user's draft can't be changed.
+      const other = await t.call("POST", `/api/posts/${post.id}/picture/upload`, {
+        cookie: bilal.cookie, body: Buffer.from(web["https://pics.example/team.jpg"]!), headers: { "content-type": "image/jpeg" },
+      });
+      expect(other.status).toBe(404);
+    });
+
+    it("shows small previews of web pictures, and asks for a key to search for them", async () => {
+      const preview = await call("GET", `/api/pictures/preview?url=${encodeURIComponent("https://pics.example/team.jpg")}`);
+      expect([preview.status, preview.headers["content-type"]]).toEqual([200, "image/jpeg"]);
+      expect((await call("GET", `/api/pictures/preview?url=${encodeURIComponent("https://pics.example/missing.jpg")}`)).status).toBe(404);
+      expect((await call("GET", "/api/pictures/search?q=team")).json().problem).toMatch(/Save a web search key/);
+    });
+
+    it("explains when there's no website to photograph", async () => {
+      await addSource("plain", [article("1")]);
+      const [post] = await make();
+      const response = await setPicture(post.id, { screenshot: true });
+      expect(response.status).toBe(422);
+      expect(response.json().message).toMatch(/no website/);
+    });
   });
 
   it("frees the item when a draft is deleted before it was written", async () => {

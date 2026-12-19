@@ -18,6 +18,8 @@ export interface SafeResponse {
   url: string;
   headers: { get(name: string): string | null };
   text: string;
+  /** The body as it came, for pictures. */
+  bytes: Uint8Array;
 }
 
 export type SafeFetch = (
@@ -117,11 +119,13 @@ export function createSafeFetch(settings: SafeFetchSettings): SafeFetch {
           if (size > settings.maxBytes) throw new SourceError("too_large");
           chunks.push(chunk);
         }
+        const bytes = Buffer.concat(chunks);
         return {
           status: response.status,
           url: url.href,
           headers: response.headers,
-          text: decode(Buffer.concat(chunks), response.headers.get("content-type")),
+          text: decode(bytes, response.headers.get("content-type")),
+          bytes,
         };
       }
     } catch (error) {

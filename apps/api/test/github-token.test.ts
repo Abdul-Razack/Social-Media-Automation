@@ -7,6 +7,19 @@ import { startTestApp, type TestApp } from "./helpers.ts";
 const GOOD = "github_pat_11AAAAgoodtokenforasha0000";
 const OTHER = "github_pat_11BBBBgoodtokenforbilal000";
 
+const repo = (full_name: string, more: object = {}) => ({ full_name, size: 10, owner: { login: full_name.split("/")[0] }, ...more });
+const BILAL_REPOS = [
+  repo("bilal-dev/shop"),
+  repo("bilal-dev/fork", { fork: true }),
+  repo("bilal-dev/old", { archived: true }),
+  repo("bilal-dev/blank", { size: 0 }),
+  repo("bilal-dev/added"),
+  repo("acme/broken"),
+  repo("acme/tools"),
+  repo("bilal-dev/blog"),
+  repo("bilal-dev/notes"),
+];
+
 /** A pretend GitHub that knows two tokens. */
 const asked: string[] = [];
 const github: typeof fetch = async (url, init) => {
@@ -14,6 +27,7 @@ const github: typeof fetch = async (url, init) => {
   asked.push(`${String(url)} ${token}`);
   const login = { [GOOD]: "asha-dev", [OTHER]: "bilal-dev" }[token];
   if (!login) return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
+  if (String(url).includes("/user/repos") && login === "bilal-dev") return new Response(JSON.stringify(BILAL_REPOS), { status: 200 });
   if (String(url).includes("/user/repos")) {
     return new Response(JSON.stringify([
       { full_name: "asha-dev/erp", private: true, description: "ERP", pushed_at: "2026-12-16T00:00:00Z", owner: { login: "Asha-Dev" } },
@@ -30,6 +44,7 @@ const read: SourceSetup["read"] = async (type, config, options) => {
   // Like the real reader: a private repo only opens with the user's own token.
   const isPrivate = config.address.includes("secret");
   if (isPrivate && !options?.githubToken) throw new SourceError("repo_not_found");
+  if (config.address.includes("broken")) throw new SourceError("unavailable");
   return { name: config.address, address: config.address, items: [item], ...(isPrivate && { private: true }) };
 };
 
@@ -122,8 +137,8 @@ describe("a user's own GitHub token", () => {
     const response = await t.call("GET", "/api/github-token/repos", { cookie: asha.cookie });
     expect(response.status).toBe(200);
     expect(response.json().repos).toEqual([
-      { name: "asha-dev/erp", private: true, description: "ERP", pushedAt: "2026-12-16T00:00:00Z", mine: true },
-      { name: "acme/site", private: false, description: null, pushedAt: null, mine: false },
+      { name: "asha-dev/erp", private: true, description: "ERP", pushedAt: "2026-12-16T00:00:00Z", mine: true, fork: false, archived: false, empty: false },
+      { name: "acme/site", private: false, description: null, pushedAt: null, mine: false, fork: false, archived: false, empty: false },
     ]);
     expect(asked.at(-1)).toBe(`https://api.github.test/user/repos?per_page=100&sort=pushed ${GOOD}`);
   });
@@ -140,5 +155,38 @@ describe("a user's own GitHub token", () => {
 
   it("needs a login", async () => {
     expect((await t.call("GET", "/api/github-token")).status).toBe(401);
+    expect((await t.call("POST", "/api/github-token/add-all")).status).toBe(401);
+  });
+
+  it("adds all the user's repos up to the source limit, leaving out forks, archived, empty and already added ones", async () => {
+    const addAll = () => t.call("POST", "/api/github-token/add-all", { cookie: bilal.cookie });
+    expect((await addAll()).status).toBe(404);
+    await save(OTHER, bilal);
+    expect((await addSource("github", "bilal-dev/added", bilal)).status).toBe(201);
+
+    const response = await addAll();
+    expect(response.status, response.text).toBe(200);
+    const result = response.json();
+    // The test limit is 3 sources, and one is already there.
+    expect(result.added).toHaveLength(2);
+    expect(result.added).toContain("bilal-dev/shop");
+    expect(result.skipped).toEqual(expect.arrayContaining([
+      { name: "bilal-dev/fork", reason: "It's a fork." },
+      { name: "bilal-dev/old", reason: "It's archived." },
+      { name: "bilal-dev/blank", reason: "It has nothing in it yet." },
+      { name: "acme/broken", reason: expect.any(String) },
+    ]));
+    expect(result.skipped.map((s: { name: string }) => s.name)).not.toContain("bilal-dev/added");
+    expect([...result.added, ...result.noRoom].sort()).toEqual(["acme/tools", "bilal-dev/blog", "bilal-dev/notes", "bilal-dev/shop"]);
+
+    const sources = (await t.call("GET", "/api/sources", { cookie: bilal.cookie })).json().sources;
+    expect(sources).toHaveLength(3);
+    // Repos the token's owner made are marked as their own.
+    expect(sources.find((s: { address: string }) => s.address.endsWith("bilal-dev/shop"))).toMatchObject({ mine: true });
+    for (const source of sources.filter((s: { address: string }) => !s.address.endsWith("bilal-dev/added"))) {
+      expect(Boolean(source.mine)).toBe(!source.address.includes("acme/"));
+    }
+    // Only Bilal's sources were touched.
+    expect((await t.call("GET", "/api/sources", { cookie: asha.cookie })).json().sources).toEqual([]);
   });
 });

@@ -19,6 +19,8 @@ const editBody = z.object({
   hook: z.string().trim().max(1000, "That opening line is too long.").optional(),
   body: z.string().trim().min(1, "The post can't be empty.").max(20_000, "That post is too long.").optional(),
   cardText: z.string().trim().min(1, "Type something for the card.").max(200, "Use 200 characters or fewer.").optional(),
+  /** Show the project's picture, or the quote card instead. */
+  picture: z.boolean().optional(),
 });
 const rewriteBody = z.object({ note: z.string().trim().max(500, "Use 500 characters or fewer.").optional() });
 

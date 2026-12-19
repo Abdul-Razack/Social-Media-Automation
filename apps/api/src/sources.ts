@@ -7,6 +7,7 @@ import {
   type ReadAnySource,
   type SourceErrorKind,
   type SourceItem,
+  type SourceResult,
   type SourceType,
 } from "@social/sources";
 import type { SourceLimits } from "./source-settings.ts";
@@ -92,10 +93,15 @@ export function createSourceStore({
       },
     );
 
-  /** Whether a repo is private is learned on each read, as its owner can change it. */
-  function withPrivacy(options: Options, isPrivate: boolean | undefined): Options {
-    const { private: _, ...rest } = options;
-    return isPrivate ? { ...rest, private: true } : rest;
+  /** What a repo is like is learned on each read, as its owner can change it: private or not, its website, its pictures. */
+  function withRepoDetails(options: Options, result: Pick<SourceResult, "private" | "website" | "images"> | undefined): Options {
+    const { private: _, website: __, images: ___, ...rest } = options;
+    return {
+      ...rest,
+      ...(result?.private && { private: true }),
+      ...(result?.website && { website: result.website }),
+      ...(result?.images?.length && { images: result.images }),
+    };
   }
 
   const nextFetch = (options: Options) => new Date(Date.now() + options.refreshHours * HOUR);
@@ -134,6 +140,8 @@ export function createSourceStore({
           text: sql`excluded.text`,
           url: sql`excluded.url`,
           publishedAt: sql`excluded.published_at`,
+          media: sql`excluded.media`,
+          brief: sql`excluded.brief`,
           // New text can make a short item worth writing about.
           thin: sql`${items.thin} and ${items.text} = excluded.text`,
           updatedAt: sql`now()`,
@@ -155,10 +163,11 @@ export function createSourceStore({
     const source = await find(userId, id);
     if (!source) return null;
     let found: SourceItem[] = [];
-    let isPrivate: boolean | undefined;
+    let result: SourceResult | undefined;
     let problem: SourceErrorKind | null = null;
     try {
-      ({ items: found, private: isPrivate } = await readNow(userId, source.type, source.address, source.options));
+      result = await readNow(userId, source.type, source.address, source.options);
+      found = result.items;
     } catch (error) {
       if (!(error instanceof SourceError)) throw error;
       problem = error.kind;
@@ -178,7 +187,7 @@ export function createSourceStore({
           problem
             ? { lastError: problem, nextFetchAt: nextAfterFailure(current.options, problem) }
             : {
-                options: withPrivacy(current.options, isPrivate),
+                options: withRepoDetails(current.options, result),
                 lastError: null,
                 lastFetchedAt: new Date(),
                 nextFetchAt: nextFetch(current.options),
@@ -213,11 +222,21 @@ export function createSourceStore({
       return rows.map(({ source, itemCount }) => toPublic(source, itemCount));
     },
 
-    /** Reads the source first, so only ones that work are saved. Throws SourceError when it can't. */
+    /**
+     * Reads the source first, so only ones that work are saved. Throws SourceError when it can't.
+     * With reuse, a source that's already there is given back instead of refused.
+     */
     async add(
       userId: string,
       input: { type: SourceType; address: string; author?: string; mine?: boolean; maxAgeDays?: number; refreshHours?: number },
+      { reuse = false }: { reuse?: boolean } = {},
     ) {
+      const existing = async (address: string) =>
+        (await db.select().from(sources).where(and(eq(sources.userId, userId), eq(sources.type, input.type), eq(sources.address, address))))[0];
+      if (reuse) {
+        const known = await existing(input.address);
+        if (known) return { ...toPublic(known, await countItems(known.id)), existed: true };
+      }
       await checkRoom(db, userId);
       const options: Options = {
         ...(input.type === "github" && input.author && { author: input.author }),
@@ -239,16 +258,21 @@ export function createSourceStore({
             type: input.type,
             address: result.address,
             name: result.name,
-            options: withPrivacy(options, result.private),
+            options: withRepoDetails(options, result),
             lastFetchedAt: new Date(),
             nextFetchAt: nextFetch(options),
           })
           .onConflictDoNothing()
           .returning();
-        if (!row) throw new SourceRequestError("You've already added this source.", 409);
+        if (!row) return null;
         await saveItems(tx, row, result.items);
         return row;
       });
+      if (!created) {
+        const known = reuse && (await existing(result.address));
+        if (!known) throw new SourceRequestError("You've already added this source.", 409);
+        return { ...toPublic(known, await countItems(known.id)), existed: true };
+      }
       return toPublic(created, await countItems(created.id));
     },
 
@@ -263,14 +287,14 @@ export function createSourceStore({
         refreshHours: changes.refreshHours ?? source.options.refreshHours,
       };
       if (changes.mine ?? source.options.mine) options.mine = true;
-      if (source.options.private) options.private = true;
+      options = withRepoDetails(options, source.options);
       const author = changes.author === undefined ? source.options.author : changes.author;
       if (source.type === "github" && author) options.author = author;
 
       const collectsDifferently =
         options.author !== source.options.author || options.maxAgeDays !== source.options.maxAgeDays;
       const result = collectsDifferently ? await readNow(userId, source.type, source.address, options) : null;
-      if (result) options = withPrivacy(options, result.private);
+      if (result) options = withRepoDetails(options, result);
 
       const updated = await db.transaction(async (tx) => {
         if (!(await lock(tx, userId, id))) return null;

@@ -216,6 +216,9 @@ export interface SourceOptions {
   mine?: boolean;
   /** A private GitHub repo, read with the user's own token. Set from each read. */
   private?: boolean;
+  /** GitHub only, set from each read: where the project runs, and the README's pictures. For post pictures. */
+  website?: string;
+  images?: string[];
 }
 
 /** Where post ideas come from. The type is text, so a new kind of source needs no migration. */
@@ -247,6 +250,13 @@ export const sources = pgTable(
 export const itemPrivacy = pgEnum("item_privacy", ["public", "private"]);
 
 /** One thing a post can be about. The text comes from outside, so never trust it as instructions. */
+/** Same shape as MediaLink in @social/sources, which this package doesn't depend on. */
+export interface ItemMedia {
+  url: string;
+  kind: "image" | "video";
+  alt?: string;
+}
+
 export const items = pgTable(
   "items",
   {
@@ -259,6 +269,10 @@ export const items = pgTable(
     text: text("text").notNull(),
     url: text("url").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }),
+    /** Pictures and videos it shows, as links only: nothing is downloaded to keep. */
+    media: jsonb("media").$type<ItemMedia[]>().notNull().default([]),
+    /** A short version for the AI, when the text is long. */
+    brief: text("brief"),
     privacy: itemPrivacy("privacy").notNull().default("public"),
     /** Too little text to write from, even after opening its link. */
     thin: boolean("thin").notNull().default(false),
@@ -338,6 +352,8 @@ export interface PostSource {
   mine: boolean;
   /** From a private repo: the post gets no link. */
   private?: boolean;
+  /** A short version for the AI, kept so a rewrite reads the same. */
+  brief?: string;
 }
 
 export interface PostCard {
@@ -347,6 +363,19 @@ export interface PostCard {
   background: string;
   ink: string;
   accent: string;
+  /**
+   * A picture of the project: a link, or a screenshot or upload kept in the media folder
+   * until the post is published. Shown instead of the quote.
+   */
+  picture?: string;
+  /** Written in the frame's address bar. */
+  pictureLabel?: string;
+  /** The user chose the quote card for this post, though there's a picture. */
+  pictureOff?: boolean;
+  /** In a browser window under the words, or filling the card. */
+  pictureStyle?: "window" | "full";
+  /** Which part of the picture shows when it's cut to fit. */
+  pictureFocus?: "top" | "center" | "bottom";
 }
 
 export const posts = pgTable(

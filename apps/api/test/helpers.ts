@@ -42,6 +42,9 @@ export async function startTestApp(
     read?: SourceSetup["read"];
     gateways?: Gateway[];
     githubFetch?: typeof fetch;
+    searchFetch?: typeof fetch;
+    /** Pretend pictures on the web, by link. */
+    pictures?: Record<string, Uint8Array>;
   } = {},
 ) {
   // These tests empty the tables, so they must never run on a real database.
@@ -58,7 +61,10 @@ export async function startTestApp(
     content: { hookCount: 3, maxSourceLength: 8000, recentDays: 30, copiedWords: 12 },
     preferenceLimits: { maxLength: { default: 1200, min: 300, max: 2200 } },
     limits: { maxBatch: 5, maxOpen: 6, minSourceLength: 50, pickTries: 4 },
-    media: createMedia({ folder: mediaFolder, ffmpegPath: "ffmpeg", seconds: 1, font: "Sans" }),
+    media: createMedia({
+      folder: mediaFolder, ffmpegPath: "ffmpeg", seconds: 1, font: "Sans",
+      loadPicture: async (url) => options.pictures?.[url] ?? null,
+    }),
   };
   const queued: { id: string; userId: string }[] = [];
   const reviewChecks: number[] = [];
@@ -77,8 +83,11 @@ export async function startTestApp(
       read: options.read ?? (() => Promise.reject(new Error("This test has no sources."))),
       limits: TEST_LIMITS,
       githubApiUrl: "https://api.github.test",
+      userAgent: "SocialTest/1.0",
+      blockedHosts: [],
     },
     githubFetch: options.githubFetch ?? (() => Promise.reject(new Error("This test has no GitHub."))),
+    searchFetch: options.searchFetch ?? (() => Promise.reject(new Error("This test has no search."))),
     drafts,
     reviews: TEST_REVIEWS,
     checkReviews: async () => void reviewChecks.push(Date.now()),

@@ -57,10 +57,11 @@ const envFields = z.object({
   DRAFT_PICK_TRIES: whole(8, 1, 50),
   DRAFT_CONCURRENCY: whole(3, 1, 100),
   MEDIA_FOLDER: withDefault("data/media"),
-  MEDIA_KEEP_DAYS: whole(30, 1, 3650),
   MEDIA_FONT: withDefault("Sans"),
   MEDIA_VIDEO_SECONDS: whole(8, 3, 60),
   MEDIA_FFMPEG_PATH: withDefault("ffmpeg"),
+  /** Chrome or Chromium, for screenshots of project websites. Empty: looked for in the usual places. "off": none. */
+  MEDIA_CHROME_PATH: optional,
 
   // Weekly approval. Each one is explained in .env.example.
   REVIEW_WEEKDAY: whole(0, 0, 6),

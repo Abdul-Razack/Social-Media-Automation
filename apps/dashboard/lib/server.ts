@@ -169,6 +169,14 @@ export interface Post {
   hook: string;
   body: string;
   cardText: string | null;
+  /** Null: no picture of the project. True: shown. False: the user chose the quote card. */
+  picture: boolean | null;
+  /** In a browser window under the words, or filling the card. */
+  pictureStyle: "window" | "full";
+  /** Which part of the picture shows when it's cut to fit. */
+  pictureFocus: "top" | "center" | "bottom";
+  /** Written in the window's address bar. */
+  pictureLabel: string | null;
   problems: string[];
   writtenBy: string | null;
   createdAt: string;
@@ -205,6 +213,17 @@ export async function getConnections() {
 export async function getSources() {
   const data = await read<{ sources: Source[]; limits: SourceLimits }>("/api/sources");
   return data ?? redirect("/login");
+}
+
+export interface SearchKey {
+  service: "brave" | "tavily";
+  /** The key's last 4 characters. */
+  hint: string;
+}
+
+export async function getSearchKey() {
+  const data = await read<{ key: SearchKey | null }>("/api/search-key");
+  return data ? data.key : redirect("/login");
 }
 
 export async function getGithubToken() {

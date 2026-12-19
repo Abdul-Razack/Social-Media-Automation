@@ -7,7 +7,18 @@ import type { DraftSetup } from "./draft-settings.ts";
 import type { PreferenceStore } from "./preferences.ts";
 import type { Schedule } from "./schedule.ts";
 
-const { items, posts, sources } = schema;
+type Item = typeof schema.items.$inferSelect;
+
+/** What a picture's frame shows as its address: the repo, or the article's site. */
+function pictureLabel(type: string, address: string, url: string) {
+  try {
+    if (type === "github") return address.replace(/^https?:\/\//, "");
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return undefined;
+  }
+}
+const { items, posts, postTargets, sources } = schema;
 type Post = typeof posts.$inferSelect;
 type SourceMix = schema.SourceMix;
 type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -18,10 +29,31 @@ export class PostRequestError extends Error {
   readonly statusCode = 409;
 }
 
-export const toCard = ({ text, name, size, background, ink, accent }: NonNullable<Post["card"]>): Card => {
+export const toCard = ({
+  text, name, size, background, ink, accent, picture, pictureLabel, pictureOff, pictureStyle, pictureFocus,
+}: NonNullable<Post["card"]>): Card => {
   const { width, height } = CARD_SIZES.find(({ id }) => id === size) ?? CARD_SIZES[0];
-  return { text, name, background, ink, accent, width, height };
+  return {
+    text, name, background, ink, accent, width, height,
+    ...(picture && !pictureOff && {
+      picture, pictureLabel,
+      // Only what differs from the defaults, so cards made before keep their files.
+      ...(pictureStyle === "full" && { pictureStyle }),
+      ...(pictureFocus && pictureFocus !== "top" && { pictureFocus }),
+    }),
+  };
 };
+
+/** A change the user makes to a post's picture. */
+export interface PictureChange {
+  /** A link, or the name of a kept screenshot or upload. Null shows the quote card instead. */
+  picture?: string | null;
+  label?: string;
+  style?: "window" | "full";
+  focus?: "top" | "center" | "bottom";
+  /** Shows the picture again after the quote card was chosen. */
+  show?: boolean;
+}
 
 const toMaterial = (source: NonNullable<Post["source"]>): Material => ({
   ...source,
@@ -40,6 +72,11 @@ export const toPublicPost = (post: Post) => ({
   hook: post.hook,
   body: post.body,
   cardText: post.card?.text ?? null,
+  /** Null when there's no picture of the project, true when it's shown, false when the user chose the quote card. */
+  picture: post.card?.picture ? !post.card.pictureOff : null,
+  pictureStyle: post.card?.pictureStyle ?? "window",
+  pictureFocus: post.card?.pictureFocus ?? "top",
+  pictureLabel: post.card?.pictureLabel ?? null,
   problems: post.problems.map(({ kind, found }) =>
     [PROBLEM_MESSAGES[kind as Problem["kind"]], found].filter(Boolean).join(" "),
   ),
@@ -161,6 +198,21 @@ export function createPostStore(options: {
     }
   }
 
+  /** An item with its source's details, for writing about it and finding its picture. */
+  async function findItem(userId: string, itemId: string) {
+    const [row] = await db
+      .select({ item: items, options: sources.options, address: sources.address, type: sources.type })
+      .from(items)
+      .innerJoin(sources, eq(sources.id, items.sourceId))
+      .where(and(eq(items.id, itemId), eq(items.userId, userId)));
+    if (!row) return null;
+    const { mine, private: isPrivate, website, images } = row.options;
+    return {
+      ...row.item, mine: mine === true, private: isPrivate === true,
+      hints: { website, images, media: row.item.media, private: isPrivate, label: pictureLabel(row.type, row.address, row.item.url) },
+    };
+  }
+
   /** Approved and skipped posts are locked until they're reopened. */
   function checkOpen(post: Post) {
     if (post.writing === "writing") throw new PostRequestError("This draft is still being written.");
@@ -261,8 +313,40 @@ export function createPostStore(options: {
       });
     },
 
+    /** Changes the picture, or how it's shown. The words stay as they are. */
+    async setPicture(userId: string, id: string, change: PictureChange) {
+      return db.transaction(async (tx) => {
+        const [post] = await tx.select().from(posts).where(owned(userId, id)).for("update");
+        if (!post) return null;
+        checkOpen(post);
+        if (!post.card) throw new PostRequestError("This draft has no card yet. Try writing it again.");
+        const card = { ...post.card };
+        if (change.picture === null) card.pictureOff = true;
+        if (change.show && card.picture) card.pictureOff = false;
+        if (change.picture) Object.assign(card, { picture: change.picture, pictureOff: false });
+        if (change.label !== undefined) card.pictureLabel = change.label || undefined;
+        if (change.style) card.pictureStyle = change.style;
+        if (change.focus) card.pictureFocus = change.focus;
+        const [row] = await tx.update(posts).set({ card, version: post.version + 1 }).where(eq(posts.id, post.id)).returning();
+        return toPublicPost(row!);
+      });
+    },
+
+    /** Pictures the post's source offers, as links, and its website for a fresh screenshot. */
+    async pictureChoices(userId: string, id: string) {
+      const post = await find(userId, id);
+      if (!post) return null;
+      const item = post.itemId ? await findItem(userId, post.itemId) : null;
+      if (!item || item.hints.private) return { pictures: [], website: item?.hints.website ?? null, label: item?.hints.label ?? null };
+      const pictures = [
+        ...item.hints.media.filter(({ kind }) => kind === "image"),
+        ...(item.hints.images ?? []).map((url) => ({ url })),
+      ].filter((picture, index, all) => all.findIndex(({ url }) => url === picture.url) === index);
+      return { pictures, website: item.hints.website ?? null, label: item.hints.label ?? null };
+    },
+
     /** Saves the user's own changes, then checks the text again. */
-    async edit(userId: string, id: string, changes: { hook?: string; body?: string; cardText?: string }) {
+    async edit(userId: string, id: string, changes: { hook?: string; body?: string; cardText?: string; picture?: boolean }) {
       const { values } = await options.preferences.get(userId);
       return db.transaction(async (tx) => {
         const [post] = await tx.select().from(posts).where(owned(userId, id)).for("update");
@@ -279,7 +363,13 @@ export function createPostStore(options: {
         });
         const [row] = await tx
           .update(posts)
-          .set({ hook: text.hook, body: text.body, card: { ...post.card, text: text.cardText }, problems, version: post.version + 1, error: null })
+          .set({
+            hook: text.hook, body: text.body, problems, version: post.version + 1, error: null,
+            card: {
+              ...post.card, text: text.cardText,
+              ...(changes.picture !== undefined && { pictureOff: !changes.picture }),
+            },
+          })
           .where(owned(userId, id))
           .returning();
         return toPublicPost(row!);
@@ -349,6 +439,25 @@ export function createPostStore(options: {
 
     // --- For the worker. ---
 
+    /**
+     * The cards of posts not yet published everywhere they're going: their files must stay.
+     * Skipped posts, and posts published on every account, need nothing kept.
+     */
+    async cardsInUse() {
+      const rows = await db
+        .select({ card: posts.card })
+        .from(posts)
+        .where(
+          and(
+            isNotNull(posts.card),
+            ne(posts.status, "skipped"),
+            sql`(not exists (select 1 from ${postTargets} t where t.post_id = ${posts.id})
+              or exists (select 1 from ${postTargets} t where t.post_id = ${posts.id} and t.status <> 'published'))`,
+          ),
+        );
+      return rows.map(({ card }) => card!);
+    },
+
     async listUnwritten(max: number) {
       return db
         .select({ id: posts.id, userId: posts.userId })
@@ -358,17 +467,13 @@ export function createPostStore(options: {
         .limit(max);
     },
 
-    async findItem(userId: string, itemId: string) {
-      const [row] = await db
-        .select({ item: items, options: sources.options })
-        .from(items)
-        .innerJoin(sources, eq(sources.id, items.sourceId))
-        .where(and(eq(items.id, itemId), eq(items.userId, userId)));
-      return row ? { ...row.item, mine: row.options.mine === true, private: row.options.private === true } : null;
-    },
+    findItem,
 
-    async saveItemText(userId: string, itemId: string, text: string) {
-      await db.update(items).set({ text }).where(and(eq(items.id, itemId), eq(items.userId, userId)));
+    async saveItemText(userId: string, itemId: string, text: string, extra: { brief?: string; media?: Item["media"] } = {}) {
+      await db
+        .update(items)
+        .set({ text, brief: extra.brief ?? null, ...(extra.media?.length && { media: extra.media }) })
+        .where(and(eq(items.id, itemId), eq(items.userId, userId)));
     },
 
     /** Marks an item as unusable and gives the post another one. Null when none is left. */

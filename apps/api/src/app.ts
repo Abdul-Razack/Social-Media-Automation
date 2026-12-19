@@ -27,11 +27,16 @@ import { planRoutes } from "./routes/plan.ts";
 import { mediaRoute, postRoutes } from "./routes/posts.ts";
 import { reviewRoutes } from "./routes/review.ts";
 import { scheduleRoutes } from "./routes/schedule.ts";
+import { findRoutes } from "./routes/find.ts";
+import { pictureRoutes } from "./routes/pictures.ts";
 import { githubTokenRoutes } from "./routes/github-token.ts";
 import { sourceRoutes } from "./routes/sources.ts";
 import { createSchedule } from "./schedule.ts";
 import type { SourceSetup } from "./source-settings.ts";
 import { createSourceStore } from "./sources.ts";
+import { createContentSearch, type ContentSearch } from "./content-search.ts";
+import { createBrowserGuard } from "./pictures.ts";
+import { createSearchKeyStore } from "./search-keys.ts";
 import { createGithubTokenStore } from "./github-tokens.ts";
 import { createTelegramLinks } from "./telegram-links.ts";
 import { createWriter } from "./writer.ts";
@@ -58,6 +63,10 @@ export interface AppOptions {
   aiClients?: AiClients;
   /** Tests pass a fake GitHub here, for checking a user's own token. */
   githubFetch?: typeof fetch;
+  /** Tests pass fake search services here. */
+  searchFetch?: typeof fetch;
+  /** Tests only: lets the browser open this computer's addresses. */
+  allowPrivateNetwork?: boolean;
   sources: SourceSetup;
   drafts: DraftSetup;
   reviews: ReviewLimits;
@@ -151,11 +160,22 @@ export async function buildApp(options: AppOptions) {
     const githubTokens = createGithubTokenStore({
       db: options.db, vault: options.vault, apiUrl: options.sources.githubApiUrl, fetch: options.githubFetch,
     });
-    sourceRoutes(secured, {
-      store: createSourceStore({ db: options.db, ...options.sources, githubToken: githubTokens.get }),
-      limits: options.sources.limits,
+    const sourceStore = createSourceStore({ db: options.db, ...options.sources, githubToken: githubTokens.get });
+    sourceRoutes(secured, { store: sourceStore, limits: options.sources.limits });
+    githubTokenRoutes(secured, { store: githubTokens, sources: sourceStore });
+    const search: ContentSearch = createContentSearch({
+      fetch: options.searchFetch,
+      userAgent: options.sources.userAgent,
+      githubApiUrl: options.sources.githubApiUrl,
+      githubToken: githubTokens.get,
+      keys: { get: (userId) => searchKeys.get(userId) },
+      read: options.sources.read,
+      timeoutMs: options.sources.limits.readTimeoutMs,
     });
-    githubTokenRoutes(secured, { store: githubTokens });
+    const searchKeys = createSearchKeyStore({ db: options.db, vault: options.vault, check: search.checkKey });
+    const browserGuard = createBrowserGuard({ blockedHosts: options.sources.blockedHosts, allowPrivateNetwork: options.allowPrivateNetwork });
+    findRoutes(secured, { search, keys: searchKeys, sources: sourceStore, media: options.drafts.media, allow: browserGuard });
+    pictureRoutes(secured, { store: posts, media: options.drafts.media, search, allow: browserGuard });
     accountRoutes(secured, { store: accounts, plan: schedule.planNow });
     const plans = createPlanStore({ db: options.db, schedule, limits: options.plans });
     const reviews = createReviewStore({ db: options.db, posts, limits: options.reviews, plans });

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { actionStyles, Avatar, Badge, Button, dialogStyles, Field, Notice, TextArea } from "@/components/ui";
+import { PicturePanel, usePicturePanel } from "@/components/picture-panel";
 import { useSubmit } from "@/components/use-submit";
 import { api, ApiError } from "@/lib/api";
 import type { Post } from "@/lib/server";
@@ -25,6 +26,7 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
   const [mode, setMode] = useState<"read" | "edit" | "rewrite">("read");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [picturing, setPicturing] = usePicturePanel(post.id);
   const [error, setError] = useState<string | null>(null);
 
   async function run(action: () => Promise<unknown>) {
@@ -108,7 +110,7 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
                 {/* eslint-disable-next-line @next/next/no-img-element -- private, and already the right size */}
                 <img
                   src={`/api/posts/${post.id}/card.jpg?v=${version}`}
-                  alt={`Quote card: ${post.cardText}`}
+                  alt={post.picture ? `${post.cardText}, with a picture` : `Quote card: ${post.cardText}`}
                   loading="lazy"
                   className="w-full max-w-sm rounded-xl border border-line"
                 />
@@ -119,7 +121,18 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
                   <a href={`/api/posts/${post.id}/video.mp4?v=${version}`} target="_blank" className={actionStyles}>
                     <Icon name="video" /> Video
                   </a>
+                  {isOpen && (
+                    <button
+                      type="button"
+                      aria-expanded={picturing}
+                      onClick={() => setPicturing(!picturing)}
+                      className={actionStyles}
+                    >
+                      <Icon name="pen" /> {post.picture === null ? "Add a picture" : "Change picture"}
+                    </button>
+                  )}
                 </div>
+                {isOpen && picturing && <PicturePanel post={post} onClose={() => setPicturing(false)} />}
               </div>
             )}
             {isOpen && post.hooks.length > 1 && (

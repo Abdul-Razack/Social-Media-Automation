@@ -2,6 +2,7 @@ import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import robotsParser from "robots-parser";
 import { SourceError } from "./errors.ts";
+import { htmlMedia } from "./media.ts";
 import { checkStatus } from "./safe-fetch.ts";
 import { htmlToText, oneLine, parseDate, withScheme } from "./text.ts";
 import type { ReadSource, SourceContext } from "./types.ts";
@@ -36,6 +37,10 @@ export const readPage: ReadSource = async (config, context) => {
   const declaredDate = document
     .querySelector('meta[property="article:published_time"], meta[name="date"]')
     ?.getAttribute("content");
+  // Read before Readability, which changes the page.
+  const sharePicture = document
+    .querySelector('meta[property="og:image"], meta[property="og:image:url"], meta[name="twitter:image"]')
+    ?.getAttribute("content");
   const article = new Readability(document as never).parse();
   const text = htmlToText(article?.content ?? "");
   if (text.length < MIN_ARTICLE_LENGTH) throw new SourceError("no_article");
@@ -52,6 +57,7 @@ export const readPage: ReadSource = async (config, context) => {
         text,
         url: response.url,
         publishedAt: parseDate(article?.publishedTime ?? declaredDate, context.now),
+        media: htmlMedia(article?.content ?? "", response.url, sharePicture),
       },
     ],
   };

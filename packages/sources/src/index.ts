@@ -3,12 +3,17 @@ import { readFeed } from "./feed.ts";
 import { readGithub } from "./github.ts";
 import { readPage } from "./page.ts";
 import type { SafeFetch } from "./safe-fetch.ts";
+import { makeBrief } from "./brief.ts";
 import { shorten } from "./text.ts";
 import type { ReadSource, SourceConfig, SourceResult, SourceSettings } from "./types.ts";
 
 export * from "./catalog.ts";
 export * from "./errors.ts";
-export { createSafeFetch, type SafeFetch, type SafeFetchSettings } from "./safe-fetch.ts";
+export { createSafeFetch, isPublicAddress, type SafeFetch, type SafeFetchSettings } from "./safe-fetch.ts";
+export { readmeImages } from "./github.ts";
+export { BRIEF_LENGTH, makeBrief } from "./brief.ts";
+export { htmlMedia, markdownMedia, type MediaLink } from "./media.ts";
+export { searchImages, searchOne, SearchError, type ImageResult, type SearchContext, type SearchResult } from "./search.ts";
 export type { ItemKind, SourceConfig, SourceItem, SourceResult, SourceSettings } from "./types.ts";
 
 const readers: Record<SourceType, ReadSource> = {
@@ -45,12 +50,20 @@ export function createSourceReader(options: { fetch: SafeFetch; settings: Source
       items: result.items
         .filter(({ externalId }) => !seen.has(externalId) && seen.add(externalId))
         .slice(0, options.settings.maxItems)
-        .map((item) => ({
-          ...item,
-          externalId: item.externalId.slice(0, 500),
-          title: shorten(item.title, MAX_TITLE_LENGTH),
-          text: shorten(item.text, options.settings.maxTextLength),
-        })),
+        .map((item) => {
+          const text = shorten(item.text, options.settings.maxTextLength);
+          // A private repo's pictures only open with the user's token, which a card being made doesn't have.
+          const media = result.private ? [] : (item.media ?? []);
+          const brief = makeBrief(text, media);
+          return {
+            ...item,
+            externalId: item.externalId.slice(0, 500),
+            title: shorten(item.title, MAX_TITLE_LENGTH),
+            text,
+            media,
+            ...(brief && { brief }),
+          };
+        }),
     };
   };
 }

@@ -11,6 +11,8 @@ export interface Material {
   mine: boolean;
   /** From a private repo. Readers couldn't open its link, so the post has none. */
   private?: boolean;
+  /** A short version of the text. The AI reads this instead; the checks still use the full text. */
+  brief?: string;
 }
 
 export interface ContentSettings {

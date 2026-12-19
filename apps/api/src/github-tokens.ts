@@ -116,6 +116,10 @@ export function createGithubTokenStore({
           pushedAt: repo.pushed_at ?? null,
           // Repos the token's owner made are their own work, so posts may say "I".
           mine: repo.owner?.login?.toLowerCase() === saved?.login.toLowerCase(),
+          fork: repo.fork === true,
+          archived: repo.archived === true,
+          // GitHub gives 0 for a repo with nothing pushed yet.
+          empty: repo.size === 0,
         }));
     },
 
@@ -132,6 +136,9 @@ interface GithubRepo {
   description?: string | null;
   pushed_at?: string | null;
   owner?: { login?: string };
+  fork?: boolean;
+  archived?: boolean;
+  size?: number;
 }
 
 export type GithubTokenStore = ReturnType<typeof createGithubTokenStore>;

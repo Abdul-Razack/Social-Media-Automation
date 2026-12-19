@@ -49,12 +49,76 @@ it("makes a video, and leaves nothing behind when that fails", async () => {
   expect(await readdir(folder)).toHaveLength(1);
 });
 
-it("deletes only files nobody has used for a while", async () => {
+it("deletes what no open post needs, but not files made in the last hour", async () => {
   const m = media();
-  const old = await m.card(card);
-  const recent = await m.card({ ...card, text: "Other" });
-  const longAgo = new Date(Date.now() - 40 * 86_400_000);
-  await utimes(old, longAgo, longAgo);
-  expect(await m.prune(30)).toBe(1);
-  expect((await stat(recent)).size).toBeGreaterThan(0);
+  const picture = (await m.savePicture(await photo(1600, 1000)))!;
+  const open = { ...card, picture };
+  const kept = [await m.card(open), join(folder, picture)];
+  const published = await m.card({ ...card, text: "Published" });
+  const justMade = await m.card({ ...card, text: "Just made" });
+  const hourAgo = new Date(Date.now() - 2 * 3_600_000);
+  for (const path of [...kept, published]) await utimes(path, hourAgo, hourAgo);
+
+  expect(await m.prune([open])).toBe(1);
+  expect((await readdir(folder)).sort()).toEqual([...kept, justMade].map((path) => path.split("/").at(-1)).sort());
+  await expect(stat(published)).rejects.toThrow();
+  // Nothing open any more: the screenshot goes too.
+  for (const path of [...kept, justMade]) await utimes(path, hourAgo, hourAgo);
+  expect(await m.prune([])).toBe(3);
+});
+
+it("draws a picture from a link without keeping it, and uses the quote card when the link is dead", async () => {
+  const fetched: string[] = [];
+  const shot = await photo(1600, 1000);
+  const m = createMedia({
+    folder, ffmpegPath: "ffmpeg", seconds: 1, font: "Sans",
+    async loadPicture(url) {
+      fetched.push(url);
+      return url.endsWith("good.png") ? shot : null;
+    },
+  });
+  expect(await m.canShow("https://a.test/good.png")).toBe(true);
+  expect(await m.canShow("https://a.test/gone.png")).toBe(false);
+  expect(await m.canShow("http://a.test/good.png")).toBe(false);
+
+  const withLink = await m.card({ ...card, picture: "https://a.test/good.png" });
+  const { channels } = await sharp(withLink).stats();
+  expect(channels[0]!.mean).toBeGreaterThan(channels[1]!.mean + 30);
+  // Fetched once for the check and the card, and only the card was written.
+  expect(fetched.filter((url) => url.endsWith("good.png"))).toHaveLength(1);
+  expect(await readdir(folder)).toEqual([withLink.split("/").at(-1)]);
+
+  expect(await m.card({ ...card, picture: "https://a.test/gone.png" })).toBe(await m.card(card));
+});
+
+const photo = (width: number, height: number, format: "png" | "jpeg" = "png") =>
+  sharp({ create: { width, height, channels: 3, background: "#d04040" } }).toFormat(format).toBuffer();
+
+it("saves a real picture once, by its content, and refuses ones too small to show", async () => {
+  const m = media();
+  const big = await photo(2400, 1200);
+  const name = await m.savePicture(big);
+  expect(name).toMatch(/^pic-[a-f\d]{64}\.jpg$/);
+  expect(await m.savePicture(big)).toBe(name);
+  expect(await sharp(join(folder, name!)).metadata()).toMatchObject({ format: "jpeg", width: 1600 });
+  expect(await m.savePicture(await photo(300, 200))).toBeNull();
+  expect(await m.savePicture(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeNull();
+  expect(await m.savePicture(new TextEncoder().encode("not a picture"))).toBeNull();
+});
+
+it("puts the picture in the card, and uses the quote card when the picture is gone", async () => {
+  const m = media();
+  const picture = (await m.savePicture(await photo(1600, 1000)))!;
+  const withPicture = await m.card({ ...card, picture, pictureLabel: "erp.example.com" });
+  // The red screenshot fills a large part of the card.
+  const { channels } = await sharp(withPicture).stats();
+  expect(channels[0]!.mean).toBeGreaterThan(channels[1]!.mean + 30);
+
+  const missing = await m.card({ ...card, picture: "pic-" + "0".repeat(64) + ".jpg" });
+  expect(missing).toBe(await m.card(card));
+});
+
+it("only opens pictures from its own folder", async () => {
+  const m = media();
+  expect(await m.card({ ...card, picture: "../../etc/passwd" })).toBe(await m.card(card));
 });

@@ -26,3 +26,14 @@ export const SOURCE_TYPES = [
 export type SourceType = (typeof SOURCE_TYPES)[number]["id"];
 
 export const SOURCE_TYPE_IDS = SOURCE_TYPES.map((type) => type.id) as [SourceType, ...SourceType[]];
+
+/** Where results can come from. The first three are free; the web ones need the user's own key. */
+export const SEARCH_PLACES = ["hackernews", "devto", "github", "web"] as const;
+export type SearchPlace = (typeof SEARCH_PLACES)[number];
+
+/** Services that search the whole web with the user's key. Safe to import in the browser. */
+export const WEB_SEARCH_SERVICES = [
+  { id: "brave", name: "Brave Search", keyUrl: "https://api-dashboard.search.brave.com/app/keys" },
+  { id: "tavily", name: "Tavily", keyUrl: "https://app.tavily.com/home" },
+] as const;
+export type WebSearchService = (typeof WEB_SEARCH_SERVICES)[number]["id"];
