@@ -13,7 +13,7 @@ export { createSafeFetch, isPublicAddress, type SafeFetch, type SafeFetchSetting
 export { readmeImages } from "./github.ts";
 export { BRIEF_LENGTH, makeBrief } from "./brief.ts";
 export { htmlMedia, markdownMedia, type MediaLink } from "./media.ts";
-export { searchImages, searchOne, SearchError, type ImageResult, type SearchContext, type SearchResult } from "./search.ts";
+export { closestFirst, matchesWords, searchImages, searchOne, SearchError, type ImageResult, type SearchContext, type SearchResult } from "./search.ts";
 export type { ItemKind, SourceConfig, SourceItem, SourceResult, SourceSettings } from "./types.ts";
 
 const readers: Record<SourceType, ReadSource> = {

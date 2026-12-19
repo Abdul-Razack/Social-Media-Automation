@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { actionStyles, Avatar, Badge, Button, dialogStyles, Field, Notice, TextArea } from "@/components/ui";
+import { actionStyles, Badge, Button, dialogStyles, Field, Notice, TextArea } from "@/components/ui";
 import { PicturePanel, usePicturePanel } from "@/components/picture-panel";
 import { useSubmit } from "@/components/use-submit";
 import { api, ApiError } from "@/lib/api";
@@ -19,8 +19,8 @@ function statusOf(post: Post) {
   return { tone: "accent" as const, text: post.status === "awaiting_approval" ? "In this week's review" : "Ready for review" };
 }
 
-/** Shown the way it will look on a feed. `time` is when an approved post goes out or went out, ready to read. */
-export function DraftCard({ post, author, time }: { post: Post; author: string; time?: string }) {
+/** One draft: its text, its card, and what can be done with it. `time` is when an approved post goes out or went out, ready to read. */
+export function DraftCard({ post, time }: { post: Post; time?: string }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState<"read" | "edit" | "rewrite">("read");
@@ -65,22 +65,21 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
 
   return (
     <li className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-      <div className="grid gap-4 p-5 sm:p-6">
-        <div className="flex items-start gap-3">
-          <Avatar name={author} className="size-11 text-base" />
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <span className="font-semibold">{author}</span>
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-              {post.source ? (
-                <a href={post.source.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1 hover:text-ink hover:underline">
-                  <Icon name="link" className="size-3" />
-                  <span className="truncate">{title}</span>
-                </a>
-              ) : (
-                <span>{isWriting ? "Reading the source…" : title}</span>
-              )}
-            </span>
-          </div>
+      <div className="grid grid-cols-1 gap-4 p-4 sm:p-5">
+        <div className="flex items-center gap-3">
+          {post.source ? (
+            <a
+              href={post.source.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-muted hover:text-ink"
+            >
+              <Icon name="link" className="size-3.5 shrink-0" />
+              <span className="truncate">{title}</span>
+            </a>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-sm text-muted">{isWriting ? "Reading the source…" : title}</span>
+          )}
           <Badge tone={status.tone} dot>
             {status.text}
           </Badge>
@@ -103,70 +102,53 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
 
         {text && !isWriting && mode === "edit" && <EditDraft post={post} onClose={() => setMode("read")} />}
         {text && !isWriting && mode !== "edit" && (
-          <>
-            <p className="max-w-prose leading-relaxed break-words whitespace-pre-wrap">{text}</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_13rem] sm:gap-6">
+            <FoldedText text={text} />
             {post.cardText && (
-              <div className="grid gap-2">
-                {/* eslint-disable-next-line @next/next/no-img-element -- private, and already the right size */}
-                <img
-                  src={`/api/posts/${post.id}/card.jpg?v=${version}`}
-                  alt={post.picture ? `${post.cardText}, with a picture` : `Quote card: ${post.cardText}`}
-                  loading="lazy"
-                  className="w-full max-w-sm rounded-xl border border-line"
-                />
-                <div className="flex gap-1">
-                  <a href={`/api/posts/${post.id}/card.jpg?v=${version}`} target="_blank" className={actionStyles}>
-                    <Icon name="image" /> Image
-                  </a>
+              <div className="grid content-start gap-1.5 justify-self-start sm:justify-self-stretch">
+                <a
+                  href={`/api/posts/${post.id}/card.jpg?v=${version}`}
+                  target="_blank"
+                  title="Open the full-size picture"
+                  className="block w-44 overflow-hidden rounded-xl border border-line sm:w-full"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- private, and already the right size */}
+                  <img
+                    src={`/api/posts/${post.id}/card.jpg?size=small&v=${version}`}
+                    alt={post.picture ? `${post.cardText}, with a picture` : `Quote card: ${post.cardText}`}
+                    loading="lazy"
+                    decoding="async"
+                    width={540}
+                    height={540}
+                    className="aspect-square w-full bg-subtle object-cover"
+                  />
+                </a>
+                <div className="flex flex-wrap gap-0.5">
                   <a href={`/api/posts/${post.id}/video.mp4?v=${version}`} target="_blank" className={actionStyles}>
                     <Icon name="video" /> Video
                   </a>
                   {isOpen && (
-                    <button
-                      type="button"
-                      aria-expanded={picturing}
-                      onClick={() => setPicturing(!picturing)}
-                      className={actionStyles}
-                    >
-                      <Icon name="pen" /> {post.picture === null ? "Add a picture" : "Change picture"}
+                    <button type="button" aria-expanded={picturing} onClick={() => setPicturing(!picturing)} className={actionStyles}>
+                      <Icon name="image" /> Picture
                     </button>
                   )}
                 </div>
-                {isOpen && picturing && <PicturePanel post={post} onClose={() => setPicturing(false)} />}
               </div>
             )}
-            {isOpen && post.hooks.length > 1 && (
-              <details className="group rounded-lg border border-line">
-                <summary className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-accent">
-                  <Icon name="sparkles" /> Try another opening line
-                </summary>
-                <ul className="grid gap-1 px-2 pb-2">
-                  {post.hooks.filter((hook) => hook !== post.hook).map((hook) => (
-                    <li key={hook}>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => run(() => api("PATCH", `/api/posts/${post.id}`, { hook }))}
-                        className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-subtle disabled:opacity-60"
-                      >
-                        {hook}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {post.problems.length > 0 && (
-              <Notice tone="warning">
-                <p className="font-semibold">Check before posting</p>
-                <ul className="list-disc pl-5">
-                  {post.problems.map((problem) => (
-                    <li key={problem}>{problem}</li>
-                  ))}
-                </ul>
-              </Notice>
-            )}
-          </>
+          </div>
+        )}
+        {text && !isWriting && mode !== "edit" && isOpen && picturing && (
+          <PicturePanel post={post} onClose={() => setPicturing(false)} />
+        )}
+        {text && !isWriting && mode !== "edit" && post.problems.length > 0 && (
+          <Notice tone="warning">
+            <p className="font-semibold">Check before posting</p>
+            <ul className="list-disc pl-5">
+              {post.problems.map((problem) => (
+                <li key={problem}>{problem}</li>
+              ))}
+            </ul>
+          </Notice>
         )}
 
         {mode === "rewrite" && !isWriting && <RewriteDraft post={post} onClose={() => setMode("read")} />}
@@ -174,7 +156,7 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
       </div>
 
       {mode === "read" && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-line bg-subtle/60 px-5 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5 sm:px-5">
           {post.writing === "ready" && isOpen && (
             <>
               <Button size="sm" icon="check" disabled={busy} onClick={() => decide("approved")} aria-label={`Approve: ${title}`}>
@@ -190,15 +172,15 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
               {post.status === "approved" ? "Undo approval" : "Bring it back"}
             </Button>
           )}
-          <div className="ml-auto flex flex-wrap items-center gap-0.5">
+          <div className="ml-auto flex items-center gap-0.5">
             {text && !isWriting && isOpen && (
               <button type="button" onClick={() => setMode("edit")} aria-label={`Edit draft: ${title}`} className={actionStyles}>
-                <Icon name="pen" /> Edit
+                <Icon name="pen" /> <span className="max-sm:sr-only">Edit</span>
               </button>
             )}
             {!isWriting && isOpen && (
               <button type="button" onClick={() => setMode("rewrite")} aria-label={`Rewrite draft: ${title}`} className={actionStyles}>
-                <Icon name="refresh" /> {text ? "Rewrite" : "Try again"}
+                <Icon name="refresh" /> <span className="max-sm:sr-only">{text ? "Rewrite" : "Try again"}</span>
               </button>
             )}
             {text && !isWriting && (
@@ -210,9 +192,11 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
                     () => setError("Your browser didn't allow copying. Select the text instead."),
                   )
                 }
+                aria-label={copied ? "Copied" : `Copy the text: ${title}`}
+                title={copied ? "Copied" : "Copy the text"}
                 className={actionStyles}
               >
-                <Icon name={copied ? "check" : "copy"} /> {copied ? "Copied" : "Copy"}
+                <Icon name={copied ? "check" : "copy"} />
               </button>
             )}
             <button
@@ -261,6 +245,8 @@ export function DraftCard({ post, author, time }: { post: Post; author: string; 
 
 function EditDraft({ post, onClose }: { post: Post; onClose: () => void }) {
   const router = useRouter();
+  const [hook, setHook] = useState(post.hook);
+  const others = post.hooks.filter((option) => option !== hook);
   const { busy, error, onSubmit } = useSubmit(async (form) => {
     await api("PATCH", `/api/posts/${post.id}`, {
       hook: form.get(`hook-${post.id}`),
@@ -272,7 +258,31 @@ function EditDraft({ post, onClose }: { post: Post; onClose: () => void }) {
   });
   return (
     <form method="post" onSubmit={onSubmit} className="grid content-start gap-4">
-      <TextArea id={`hook-${post.id}`} label="Opening line" defaultValue={post.hook} maxLength={1000} rows={2} />
+      <div className="grid gap-2">
+        <TextArea
+          id={`hook-${post.id}`}
+          label="Opening line"
+          value={hook}
+          onChange={(event) => setHook(event.target.value)}
+          maxLength={1000}
+          rows={2}
+        />
+        {others.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-sm">
+            <span className="text-muted">Or use:</span>
+            {others.map((option) => (
+              <button
+                key={option}
+                type="button"
+                onClick={() => setHook(option)}
+                className="max-w-full truncate rounded-full border border-line px-3 py-1 text-left hover:border-accent hover:text-accent"
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <TextArea id={`body-${post.id}`} label="Post" defaultValue={post.body} rows={12} required />
       <Field id={`card-${post.id}`} label="Words on the card" defaultValue={post.cardText ?? ""} maxLength={200} required />
       {error && <Notice tone="error">{error}</Notice>}
@@ -285,6 +295,29 @@ function EditDraft({ post, onClose }: { post: Post; onClose: () => void }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Long posts show their first lines, so a list of drafts stays short. */
+function FoldedText({ text }: { text: string }) {
+  const box = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const element = box.current;
+    if (element && !open) setLong(element.scrollHeight > element.clientHeight + 4);
+  }, [text, open]);
+  return (
+    <div className="grid min-w-0 content-start gap-1">
+      <p ref={box} className={`leading-relaxed break-words whitespace-pre-wrap ${open ? "" : "line-clamp-7"}`}>
+        {text}
+      </p>
+      {(long || open) && (
+        <button type="button" onClick={() => setOpen(!open)} className="justify-self-start text-sm font-medium text-accent hover:underline">
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
   );
 }
 

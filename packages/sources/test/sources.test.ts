@@ -7,6 +7,7 @@ import {
   BRIEF_LENGTH, createSafeFetch, createSourceReader, htmlMedia, makeBrief, markdownMedia, type SafeFetch, type SourceErrorKind,
 } from "../src/index.ts";
 import { isPublicAddress } from "../src/safe-fetch.ts";
+import { closestFirst, matchesWords } from "../src/search.ts";
 import { htmlToText, markdownToText, webLink } from "../src/text.ts";
 
 const NOW = new Date("2026-12-17T12:00:00Z");
@@ -401,5 +402,31 @@ describe("the short version for the AI", () => {
   it("says what the pictures show", () => {
     expect(makeBrief("Short.", [{ url: "https://a.test/s.png", kind: "image", alt: "Invoice screen" }]))
       .toBe("Short.\n\nPictures in the source: Invoice screen.");
+  });
+});
+
+describe("picture search", () => {
+  it("puts the pictures that match the most words first, and keeps the rest in order", () => {
+    const images = [
+      { url: "https://a.test/warehouse.jpg", title: "A big warehouse" },
+      { url: "https://a.test/shop-dashboard.png", title: "Online clothing store dashboard" },
+      { url: "https://a.test/x.jpg", title: "Clothing rack" },
+      { url: "https://a.test/y.jpg", title: "" },
+    ];
+    expect(closestFirst("online clothing store dashboard", images).map(({ url }) => url)).toEqual([
+      "https://a.test/shop-dashboard.png",
+      "https://a.test/x.jpg",
+      "https://a.test/warehouse.jpg",
+      "https://a.test/y.jpg",
+    ]);
+    expect(closestFirst("a", images)).toEqual(images);
+  });
+
+  it("tells a picture of the thing searched for from one that only shares a word", () => {
+    const sam = { url: "https://a.test/logo.png", title: "SaM Solutions logo" };
+    expect(matchesWords("SmatelSoftwareSolution", sam)).toBe(false);
+    expect(matchesWords("SmatelSoftwareSolution", { url: "https://a.test/smatel-software.png", title: "" })).toBe(true);
+    expect(matchesWords("HR dashboard on a laptop", { url: "https://a.test/x.jpg", title: "An HR dashboard open on a laptop" })).toBe(true);
+    expect(matchesWords("a", sam)).toBe(false);
   });
 });

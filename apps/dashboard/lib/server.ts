@@ -215,6 +215,24 @@ export async function getSources() {
   return data ?? redirect("/login");
 }
 
+/** Something a new post could be about: an item from one of the user's sources. */
+export interface Topic {
+  id: string;
+  title: string;
+  kind: string;
+  url: string;
+  sourceId: string;
+  sourceName: string;
+  publishedAt: string | null;
+}
+
+/** What the next posts would be about, in the order they'd be picked. */
+export async function getTopics(sourceId?: string) {
+  const query = new URLSearchParams({ limit: "60", ...(sourceId && { sourceId }) });
+  const data = await read<{ topics: Topic[] }>(`/api/posts/topics?${query}`);
+  return data?.topics ?? redirect("/login");
+}
+
 export interface SearchKey {
   service: "brave" | "tavily";
   /** The key's last 4 characters. */

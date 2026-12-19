@@ -2,7 +2,9 @@ import type { Media } from "@social/media";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { ContentSearch } from "../content-search.ts";
+import type { PictureIdeas } from "../picture-ideas.ts";
 import { isLoginWall } from "../pictures.ts";
+import { AllConnectionsFailedError, NoAiConnectionError } from "../writer.ts";
 import type { PostStore } from "../posts.ts";
 
 const MAX_UPLOAD = 12 * 1024 * 1024;
@@ -47,6 +49,7 @@ export function pictureRoutes(
     store: PostStore;
     media: Pick<Media, "canShow" | "preview" | "savePicture" | "screenshot">;
     search: Pick<ContentSearch, "images">;
+    ideas: PictureIdeas;
     allow: (url: string) => Promise<boolean>;
   },
 ) {
@@ -100,12 +103,53 @@ export function pictureRoutes(
     return post ? { post } : notFound(reply);
   });
 
+  /** What a topic has of its own, for choosing a picture before the post is made. */
+  app.get("/api/posts/topics/:id/pictures", async (request, reply) => {
+    const id = readId(request);
+    const choices = id && (await store.topicPictures(request.user.id, id));
+    return choices || reply.status(404).send({ message: "That topic is gone. Pick another one." });
+  });
+
+  /** Searches that find good pictures for a topic, written by the user's AI. Never fails the page: a problem is said in words. */
+  app.get("/api/posts/topics/:id/picture-ideas", perUser("picture-ideas", 20), async (request, reply) => {
+    const id = readId(request);
+    if (!id) return reply.status(404).send({ message: "That topic is gone. Pick another one." });
+    try {
+      const ideas = await options.ideas.ideas(request.user.id, id);
+      return ideas ? { ideas, problem: null } : reply.status(404).send({ message: "That topic is gone. Pick another one." });
+    } catch (error) {
+      if (error instanceof NoAiConnectionError || error instanceof AllConnectionsFailedError) return { ideas: [], problem: error.message };
+      throw error;
+    }
+  });
+
+  /** A fresh picture of a topic's website, kept until the post is published. */
+  app.post("/api/posts/topics/:id/screenshot", perUser("topic-screenshot", 10), async (request, reply) => {
+    const id = readId(request);
+    const choices = id && (await store.topicPictures(request.user.id, id));
+    if (!choices) return reply.status(404).send({ message: "That topic is gone. Pick another one." });
+    if (!choices.website) return reply.status(422).send({ message: "This topic has no website to take a picture of." });
+    const shot = await media.screenshot(choices.website, options.allow).catch(() => null);
+    if (!shot || isLoginWall(shot.url, choices.website)) {
+      return reply.status(422).send({ message: "The website couldn't be shown. It may be down, or behind a login." });
+    }
+    return reply.status(201).send({ picture: shot.file, label: new URL(choices.website).hostname });
+  });
+
+  /** A picture for a post that isn't made yet. Kept like any upload; unused ones are cleaned up within the hour. */
+  app.post("/api/pictures/upload", { ...perUser("picture-upload", 10), bodyLimit: MAX_UPLOAD }, async (request, reply) => {
+    if (!Buffer.isBuffer(request.body)) return reply.status(415).send({ message: NOT_A_PICTURE });
+    const picture = await media.savePicture(request.body);
+    return picture ? reply.status(201).send({ picture }) : reply.status(422).send({ message: NOT_A_PICTURE });
+  });
+
   /** A small preview of a picture on the web, so choosing one doesn't send the user's browser to other sites. */
   app.get("/api/pictures/preview", perUser("picture-preview", 120), async (request, reply) => {
-    const parsed = z.object({ url: webLink }).safeParse(request.query);
-    const preview = parsed.success ? await media.preview(parsed.data.url).catch(() => null) : null;
+    const kept = z.string().regex(/^pic-[a-f\d]{64}\.jpg$/);
+    const parsed = z.object({ url: z.union([kept, webLink]), size: z.enum(["large"]).optional().catch(undefined) }).safeParse(request.query);
+    const preview = parsed.success ? await media.preview(parsed.data.url, { large: parsed.data.size === "large" }).catch(() => null) : null;
     if (!preview) return reply.status(404).send({ message: "No preview." });
-    return reply.header("content-type", "image/jpeg").header("cache-control", "private, max-age=600").send(preview);
+    return reply.header("content-type", "image/jpeg").header("cache-control", "private, max-age=3600").send(preview);
   });
 
   app.get("/api/pictures/search", perUser("picture-search", 20), async (request) => {

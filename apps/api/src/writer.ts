@@ -16,6 +16,8 @@ export interface WriteOptions {
   /** How often to try the same connection again during a short outage. */
   retries?: number;
   retryDelayMs?: number;
+  /** For small jobs a person waits for: starts with the provider's fast model, and keeps the chosen one as the backup. */
+  fast?: boolean;
 }
 
 export interface Skipped {
@@ -74,15 +76,17 @@ export function createWriter(options: {
 
   return {
     async write(userId: string, request: WriteRequest, writeOptions: WriteOptions = {}) {
-      const { retries = 1, retryDelayMs = 1000, signal } = writeOptions;
+      const { retries = 1, retryDelayMs = 1000, signal, fast = false } = writeOptions;
       const connections = (await store.list(userId)).filter((c) => c.type === "ai");
       if (connections.length === 0) throw new NoAiConnectionError();
 
       const skipped: Skipped[] = [];
       for (const connection of connections) {
-        const fastModel = findProvider(connection.provider)?.fastModel;
-        const backup = fastModel && fastModel !== connection.model ? fastModel : null;
-        let model = connection.model;
+        const fastModel = findProvider(connection.provider)?.fastModel ?? null;
+        const first = fast && fastModel ? fastModel : connection.model;
+        const other = first === fastModel ? connection.model : fastModel;
+        const backup = other && other !== first ? other : null;
+        let model = first;
         for (let attempt = 0; ; attempt++) {
           try {
             const result = await callOnce(userId, connection, request, writeOptions, model);
@@ -100,7 +104,7 @@ export function createWriter(options: {
               skipped.push({ label: connection.label, kind: error.kind, message: error.message });
               break;
             }
-            // A busy model answers sooner on the provider's fast one than on another try.
+            // A busy model: the provider's other one answers sooner than another try.
             if (backup && model !== backup && BUSY.includes(error.kind)) {
               model = backup;
               continue;

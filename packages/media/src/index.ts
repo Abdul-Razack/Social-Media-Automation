@@ -14,9 +14,16 @@ const PICTURE_NAME = /^pic-[a-f\d]{64}\.jpg$/;
 const MIN_PICTURE = { width: 500, height: 250 };
 /** Pictures fetched from links are held in memory for a short while, never written to disk. */
 const LINK_CACHE = { size: 30, ms: 10 * 60_000 };
+/** Previews are small, so many more of them stay in memory, and for longer. */
+const PREVIEW_KEEP_MS = 60 * 60_000;
+const PREVIEW_KEEP_BYTES = 40 * 1024 * 1024;
+/** A link that gave no picture is asked again only after this, as asking can take seconds. */
+const PREVIEW_FAILED_KEEP_MS = 10 * 60_000;
 
 /** Change this when the look changes, so cards and videos made before are made again. */
 const DESIGN = 2;
+/** Wide enough for a sharp card in a list, even on a 2x screen. */
+const SMALL_CARD_WIDTH = 540;
 
 const isLink = (picture: string) => /^https:\/\//i.test(picture);
 
@@ -36,6 +43,9 @@ export interface MediaSettings extends VideoSettings {
 export function createMedia(settings: MediaSettings) {
   const running = new Map<string, Promise<string>>();
   const fetched = new Map<string, { picture: Promise<Buffer | null>; at: number }>();
+  const previews = new Map<string, { bytes: Buffer | null; at: number }>();
+  const makingPreviews = new Map<string, Promise<Buffer | null>>();
+  let previewBytes = 0;
   let lastVideo: Promise<unknown> = Promise.resolve();
 
   const nameFor = (card: Card, extension: "jpg" | "mp4") => {
@@ -91,6 +101,32 @@ export function createMedia(settings: MediaSettings) {
     return picture;
   }
 
+  async function makePreview(picture: string, large: boolean): Promise<Buffer | null> {
+    const source = await pictureFor({ text: "", name: "", background: "#000000", ink: "#ffffff", accent: "#ffffff", width: 1, height: 1, picture });
+    if (!source) return null;
+    // Large is for looking closely: the whole picture, not cut to fit.
+    const size = large
+      ? { width: 1600, height: 1200, fit: "inside" as const, withoutEnlargement: true }
+      : { width: 480, height: 300, fit: "cover" as const, position: "top" };
+    return sharp(source).resize(size).jpeg({ quality: large ? 85 : 80 }).toBuffer();
+  }
+
+  function keepPreview(key: string, bytes: Buffer | null) {
+    const old = previews.get(key);
+    if (old) {
+      previewBytes -= old.bytes?.length ?? 0;
+      previews.delete(key);
+    }
+    previews.set(key, { bytes, at: Date.now() });
+    previewBytes += bytes?.length ?? 0;
+    // The least recently used go first.
+    for (const [oldest, { bytes: dropped }] of previews) {
+      if (previewBytes <= PREVIEW_KEEP_BYTES && previews.size <= 2000) break;
+      previews.delete(oldest);
+      previewBytes -= dropped?.length ?? 0;
+    }
+  }
+
   /** What to draw for a card's picture. Null when it's gone: the quote card stands in. */
   async function pictureFor(card: Card): Promise<Buffer | string | null> {
     if (typeof card.picture !== "string") return null;
@@ -112,6 +148,9 @@ export function createMedia(settings: MediaSettings) {
     return ensure(card, extension, (target) => draw({ ...card, picture }, target));
   }
 
+  /** The small copy of a card's file, kept beside it and pruned with it. */
+  const smallName = (name: string) => name.replace(/\.jpg$/, "-small.jpg");
+
   /** Keeps a screenshot until the posts that show it are published. */
   async function savePicture(bytes: Uint8Array): Promise<string | null> {
     const jpeg = await prepare(bytes);
@@ -127,8 +166,32 @@ export function createMedia(settings: MediaSettings) {
     return name;
   }
 
+  const drawCard = (card: Card) => make(card, "jpg", async (drawn, target) => writeFile(target, await renderCard(drawn, settings.font)));
+
   return {
-    card: (card: Card) => make(card, "jpg", async (drawn, target) => writeFile(target, await renderCard(drawn, settings.font))),
+    card: drawCard,
+
+    /** The card at a size for lists: a tenth of the bytes. Made once from the full card. */
+    async smallCard(card: Card) {
+      const full = await drawCard(card);
+      const path = smallName(full);
+      if (await exists(path)) return path;
+      let job = running.get(path);
+      if (!job) {
+        job = (async () => {
+          const partial = join(settings.folder, `${randomUUID()}.partial`);
+          try {
+            await sharp(full).resize({ width: SMALL_CARD_WIDTH, withoutEnlargement: true }).jpeg({ quality: 80, mozjpeg: true }).toFile(partial);
+            await rename(partial, path);
+          } finally {
+            await rm(partial, { force: true });
+          }
+          return path;
+        })().finally(() => running.delete(path));
+        running.set(path, job);
+      }
+      return job;
+    },
 
     /** One at a time, because each one keeps the processor busy. */
     video: (card: Card) =>
@@ -145,12 +208,26 @@ export function createMedia(settings: MediaSettings) {
 
     /**
      * A small preview of a picture for choosing one, from a link or a kept screenshot or upload.
-     * Made in memory each time; nothing is written. Null when it can't be shown.
+     * Made in memory; nothing is written. Recent ones stay in memory for a while, as people look
+     * at the same pictures again. Null when it can't be shown.
      */
-    async preview(picture: string): Promise<Buffer | null> {
-      const source = await pictureFor({ text: "", name: "", background: "#000000", ink: "#ffffff", accent: "#ffffff", width: 1, height: 1, picture });
-      if (!source) return null;
-      return sharp(source).resize({ width: 480, height: 300, fit: "cover", position: "top" }).jpeg({ quality: 80 }).toBuffer();
+    async preview(picture: string, { large = false } = {}): Promise<Buffer | null> {
+      const key = `${large ? "large" : "small"}:${picture}`;
+      const known = previews.get(key);
+      if (known && Date.now() - known.at < (known.bytes ? PREVIEW_KEEP_MS : PREVIEW_FAILED_KEEP_MS)) {
+        // Most recently used last, so the oldest go first when memory is full.
+        previews.delete(key);
+        previews.set(key, known);
+        return known.bytes;
+      }
+      let making = makingPreviews.get(key);
+      if (!making) {
+        making = makePreview(picture, large).finally(() => makingPreviews.delete(key));
+        makingPreviews.set(key, making);
+      }
+      const bytes = await making;
+      keepPreview(key, bytes);
+      return bytes;
     },
 
     /** True while a screenshot is still on disk. */
@@ -179,6 +256,7 @@ export function createMedia(settings: MediaSettings) {
       for (const card of keep) {
         for (const variant of card.picture ? [card, withoutPicture(card)] : [card]) {
           needed.add(nameFor(variant, "jpg"));
+          needed.add(smallName(nameFor(variant, "jpg")));
           needed.add(nameFor(variant, "mp4"));
         }
         if (typeof card.picture === "string" && PICTURE_NAME.test(card.picture)) needed.add(card.picture);

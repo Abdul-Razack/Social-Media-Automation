@@ -9,7 +9,7 @@ import { PostingTimes } from "@/components/schedule/posting-times";
 import { AddSource } from "@/components/sources/add-source";
 import { SourceList } from "@/components/sources/source-list";
 import { Button, ButtonLink, Card, textLinkStyles } from "@/components/ui";
-import { getAccounts, getConnections, getOpenPosts, getSchedule, getSources, requireUser } from "@/lib/server";
+import { getAccounts, getConnections, getSchedule, getSources, requireUser } from "@/lib/server";
 
 export const metadata: Metadata = { title: "Get set up" };
 
@@ -23,14 +23,13 @@ const STEPS = [
 type StepId = (typeof STEPS)[number]["id"];
 
 export default async function SetupPage({ searchParams }: { searchParams: Promise<{ step?: string }> }) {
-  const [{ step: asked }, user, keys, { sources, limits }, accounts, schedule, open] = await Promise.all([
+  const [{ step: asked }, user, keys, { sources, limits }, accounts, schedule] = await Promise.all([
     searchParams,
     requireUser(),
     getConnections(),
     getSources(),
     getAccounts(),
     getSchedule(),
-    getOpenPosts(),
   ]);
   const done: Record<StepId, boolean> = {
     ai: keys.length > 0,
@@ -155,7 +154,7 @@ export default async function SetupPage({ searchParams }: { searchParams: Promis
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
               {ready ? (
-                <WriteDrafts sources={sources} unusedItems={open.unusedItems} maxBatch={open.maxBatch} hasKey={done.ai} />
+                <WriteDrafts ready={done.ai && sources.length > 0} />
               ) : (
                 <ButtonLink href={`/setup?step=${done.ai ? "sources" : "ai"}`} icon="arrowLeft">
                   {done.ai ? "Add a source" : "Add an AI key"}

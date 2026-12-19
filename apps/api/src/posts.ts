@@ -23,6 +23,9 @@ type Post = typeof posts.$inferSelect;
 type SourceMix = schema.SourceMix;
 type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
+/** Holds a picture chosen before the post is written. The writer replaces everything else. */
+const BLANK_CARD: NonNullable<Post["card"]> = { text: "", name: "", size: "square", background: "#000000", ink: "#ffffff", accent: "#ffffff" };
+
 /** A problem the user can fix. The message is shown to them. */
 export class PostRequestError extends Error {
   override name = "PostRequestError";
@@ -134,16 +137,31 @@ export function createPostStore(options: {
       or(eq(items.kind, "article"), gte(sql`length(${items.text})`, setup.limits.minSourceLength)),
     );
 
+  /** The pictures an item has of its own, and its website for a screenshot. Private repos only get the screenshot. */
+  async function choicesFor(userId: string, itemId: string | null) {
+    const item = itemId ? await findItem(userId, itemId) : null;
+    if (!item || item.hints.private) return { pictures: [], website: item?.hints.website ?? null, label: item?.hints.label ?? null };
+    const pictures = [
+      ...item.hints.media.filter(({ kind }) => kind === "image"),
+      ...(item.hints.images ?? []).map((url) => ({ url })),
+    ].filter((picture, index, all) => all.findIndex(({ url }) => url === picture.url) === index);
+    return { pictures, website: item.hints.website ?? null, label: item.hints.label ?? null };
+  }
+
   /** One change to a user's queue of items at a time, so no item is picked twice. */
   const lockUser = (tx: Transaction, userId: string) =>
     tx.execute(sql`select 1 from users where id = ${userId} for update`);
 
-  /** The newest usable item from each source in turn, so one busy feed can't fill the list. */
-  async function pickItems(tx: Transaction, userId: string, amount: number, only: { sourceId?: string; kind?: SourceKind } = {}) {
-    if (amount <= 0) return [];
+  /** Usable items in the order they'd be written about: the newest from each source in turn. */
+  async function nextItems(tx: Transaction, userId: string, amount: number, only: { sourceId?: string; kind?: SourceKind } = {}) {
     const ranked = tx
       .select({
         id: items.id,
+        title: items.title,
+        kind: items.kind,
+        url: items.url,
+        sourceId: items.sourceId,
+        sourceName: sql<string>`${sources.name}`.as("source_name"),
         publishedAt: items.publishedAt,
         turn: sql<number>`row_number() over (partition by ${items.sourceId} order by ${items.publishedAt} desc nulls last, ${items.id})`.as("turn"),
         // A source that hasn't had a turn for a while goes first, or a busy one would win every time.
@@ -153,11 +171,20 @@ export function createPostStore(options: {
       .innerJoin(sources, eq(sources.id, items.sourceId))
       .where(and(usable(userId), only.sourceId ? eq(items.sourceId, only.sourceId) : undefined, only.kind ? isKind(only.kind) : undefined))
       .as("ranked");
-    const picked = await tx
-      .select({ id: ranked.id })
+    return tx
+      .select({
+        id: ranked.id, title: ranked.title, kind: ranked.kind, url: ranked.url,
+        sourceId: ranked.sourceId, sourceName: ranked.sourceName, publishedAt: ranked.publishedAt,
+      })
       .from(ranked)
       .orderBy(asc(ranked.turn), sql`${ranked.lastTurn} asc nulls first`, sql`${ranked.publishedAt} desc nulls last`, asc(ranked.id))
       .limit(amount);
+  }
+
+  /** The newest usable item from each source in turn, so one busy feed can't fill the list. */
+  async function pickItems(tx: Transaction, userId: string, amount: number, only: { sourceId?: string; kind?: SourceKind } = {}) {
+    if (amount <= 0) return [];
+    const picked = await nextItems(tx, userId, amount, only);
     for (const { id } of picked) {
       await tx.update(items).set({ usedAt: new Date() }).where(eq(items.id, id));
     }
@@ -231,7 +258,8 @@ export function createPostStore(options: {
         .select()
         .from(posts)
         .where(and(eq(posts.userId, userId), status ? eq(posts.status, status) : undefined))
-        .orderBy(desc(posts.createdAt), asc(posts.id))
+        // Newest batch first; a batch made together stays in the order it was asked for.
+        .orderBy(desc(sql`date_trunc('second', ${posts.createdAt})`), asc(posts.createdAt), asc(posts.id))
         .limit(pageSize + 1)
         .offset((page - 1) * pageSize);
       const [free] = await db
@@ -278,7 +306,7 @@ export function createPostStore(options: {
     },
 
     /** Picks items and saves empty posts. The worker writes them. */
-    async start(userId: string, input: { count: number; sourceId?: string; reviewId?: string; mix?: SourceMix }) {
+    async start(userId: string, input: { count: number; sourceId?: string; reviewId?: string; mix?: SourceMix; notes?: string[] }) {
       return db.transaction(async (tx) => {
         await lockUser(tx, userId);
         await checkRoom(tx, userId, input.count);
@@ -288,10 +316,60 @@ export function createPostStore(options: {
         if (picked.length === 0) {
           throw new PostRequestError("There's nothing new to write about. Add a source, or wait for new items.");
         }
+        // A millisecond apart, so they're listed, and go out, in the order they were asked for.
+        const start = Date.now();
         const rows = await tx
           .insert(posts)
-          .values(picked.map((itemId) => ({ userId, itemId, autoPicked: true, reviewId: input.reviewId })))
+          .values(
+            picked.map((itemId, index) => ({
+              userId, itemId, autoPicked: true, reviewId: input.reviewId,
+              note: input.notes?.[index] || null,
+              createdAt: new Date(start + index),
+            })),
+          )
           .returning();
+        return rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map(toPublicPost);
+      });
+    },
+
+    /** What the next posts would be about, without using anything up. */
+    async topics(userId: string, { sourceId, limit }: { sourceId?: string; limit: number }) {
+      return db.transaction(async (tx) => nextItems(tx, userId, limit, { sourceId }));
+    },
+
+    /**
+     * Writes about the items the user chose, in that order, each with its own instructions.
+     * Nothing is started when one of them can't be used.
+     */
+    async startChosen(
+      userId: string,
+      chosen: { itemId: string; note?: string; picture?: string; pictureStyle?: "window" | "full"; pictureLabel?: string }[],
+    ) {
+      if (new Set(chosen.map(({ itemId }) => itemId)).size !== chosen.length) {
+        throw new PostRequestError("Each post needs a different topic.");
+      }
+      return db.transaction(async (tx) => {
+        await lockUser(tx, userId);
+        await checkRoom(tx, userId, chosen.length);
+        const start = Date.now();
+        const rows = [];
+        for (const [index, { itemId, note, picture, pictureStyle, pictureLabel }] of chosen.entries()) {
+          const [item] = await tx
+            .update(items)
+            .set({ usedAt: new Date() })
+            .where(and(eq(items.id, itemId), usable(userId)))
+            .returning({ id: items.id });
+          if (!item) throw new PostRequestError("One of those topics was just used or removed. Pick another one.");
+          const [row] = await tx
+            .insert(posts)
+            .values({
+              userId, itemId, autoPicked: false, note: note || null, createdAt: new Date(start + index),
+              // The picture is chosen before the words: the writer keeps it and fills in the rest.
+              ...(picture && { card: { ...BLANK_CARD, ...(picture === "none" ? { pictureOff: true } : { picture, pictureStyle, ...(pictureLabel && { pictureLabel }) }) } }),
+            })
+            .returning();
+          rows.push(row!);
+        }
         return rows.map(toPublicPost);
       });
     },
@@ -336,15 +414,16 @@ export function createPostStore(options: {
     async pictureChoices(userId: string, id: string) {
       const post = await find(userId, id);
       if (!post) return null;
-      const item = post.itemId ? await findItem(userId, post.itemId) : null;
-      if (!item || item.hints.private) return { pictures: [], website: item?.hints.website ?? null, label: item?.hints.label ?? null };
-      const pictures = [
-        ...item.hints.media.filter(({ kind }) => kind === "image"),
-        ...(item.hints.images ?? []).map((url) => ({ url })),
-      ].filter((picture, index, all) => all.findIndex(({ url }) => url === picture.url) === index);
-      return { pictures, website: item.hints.website ?? null, label: item.hints.label ?? null };
+      return choicesFor(userId, post.itemId);
     },
 
+    /** The pictures a topic has of its own, before a post is made from it. Null if it isn't the user's. */
+    async topicPictures(userId: string, itemId: string) {
+      const [item] = await db.select({ id: items.id }).from(items).where(and(eq(items.id, itemId), eq(items.userId, userId)));
+      return item ? choicesFor(userId, item.id) : null;
+    },
+
+    /** Saves the user's own changes, then checks the text again. */
     /** Saves the user's own changes, then checks the text again. */
     async edit(userId: string, id: string, changes: { hook?: string; body?: string; cardText?: string; picture?: boolean }) {
       const { values } = await options.preferences.get(userId);

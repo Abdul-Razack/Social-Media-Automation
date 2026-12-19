@@ -259,6 +259,32 @@ describe("writing with a backup", () => {
     },
   );
 
+  it("starts with the fast model for a small job, and falls back to the chosen one when it's busy", async () => {
+    await addBoth();
+    const userId = (await t.call("GET", "/api/me", { cookie })).json().user.id;
+    const models: string[] = [];
+    let fastBusy = false;
+    const writer = createWriter({
+      store: createConnectionStore(t.db, t.vault),
+      clients: {
+        gemini: {
+          ...gemini.client,
+          generate: async ({ model }) => {
+            models.push(model);
+            if (fastBusy && model === "gemini-flash-lite-latest") throw new AiError("rate_limited");
+            return { text: model, inputTokens: 1, outputTokens: 1 };
+          },
+        },
+        groq: groq.client,
+      },
+    });
+    expect((await writer.write(userId, { prompt: "Hi" }, { fast: true })).model).toBe("gemini-flash-lite-latest");
+    fastBusy = true;
+    expect((await writer.write(userId, { prompt: "Hi" }, { fast: true })).model).toBe("gemini-4-hydrogen");
+    expect(models).toEqual(["gemini-flash-lite-latest", "gemini-flash-lite-latest", "gemini-4-hydrogen"]);
+    expect(groq.keys).toEqual([]);
+  });
+
   it("doesn't try the fast model for a key that's refused", async () => {
     await addBoth();
     gemini.fails = "invalid_key";

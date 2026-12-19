@@ -67,6 +67,18 @@ it("deletes what no open post needs, but not files made in the last hour", async
   expect(await m.prune([])).toBe(3);
 });
 
+it("makes a small copy of a card once, and prunes it with the card", async () => {
+  const m = media();
+  const small = await m.smallCard(card);
+  const { width } = await sharp(small).metadata();
+  expect(width).toBe(540);
+  expect((await stat(small)).size).toBeLessThan((await stat(await m.card(card))).size);
+  expect(await m.smallCard(card)).toBe(small);
+  expect(await readdir(folder)).toHaveLength(2);
+  expect(await m.prune([card], { minAgeMs: 0 })).toBe(0);
+  expect(await m.prune([], { minAgeMs: 0 })).toBe(2);
+});
+
 it("draws a picture from a link without keeping it, and uses the quote card when the link is dead", async () => {
   const fetched: string[] = [];
   const shot = await photo(1600, 1000);
@@ -89,6 +101,31 @@ it("draws a picture from a link without keeping it, and uses the quote card when
   expect(await readdir(folder)).toEqual([withLink.split("/").at(-1)]);
 
   expect(await m.card({ ...card, picture: "https://a.test/gone.png" })).toBe(await m.card(card));
+});
+
+it("keeps recent previews in memory, failed ones too, and writes none of them", async () => {
+  const fetched: string[] = [];
+  const shot = await photo(1600, 1000);
+  const m = createMedia({
+    folder, ffmpegPath: "ffmpeg", seconds: 1, font: "Sans",
+    async loadPicture(url) {
+      fetched.push(url);
+      return url.includes("good") ? shot : null;
+    },
+  });
+  const links = Array.from({ length: 35 }, (_, index) => `https://a.test/good-${index}.png`);
+  for (const link of links) expect(await m.preview(link)).toBeInstanceOf(Buffer);
+  expect(await m.preview("https://a.test/gone.png")).toBeNull();
+  // More links than the full pictures kept, so these come from the previews kept.
+  const again = await Promise.all([m.preview(links[0]!), m.preview(links[0]!)]);
+  expect(again[0]).toEqual(again[1]);
+  expect(await m.preview("https://a.test/gone.png")).toBeNull();
+  expect(fetched.filter((url) => url === links[0])).toHaveLength(1);
+  expect(fetched.filter((url) => url.endsWith("gone.png"))).toHaveLength(1);
+  // The large preview is made separately, and kept too.
+  const large = await m.preview(links[0]!, { large: true });
+  expect((await sharp(large!).metadata()).width).toBe(1600);
+  expect(await readdir(folder)).toEqual([]);
 });
 
 const photo = (width: number, height: number, format: "png" | "jpeg" = "png") =>

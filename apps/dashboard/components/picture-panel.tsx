@@ -55,7 +55,7 @@ const message = (caught: unknown) => (caught instanceof ApiError ? caught.messag
 const previewOf = (url: string) => `/api/pictures/preview?url=${encodeURIComponent(url)}`;
 
 /** Sends a picture as it is, or smaller when it's very big. */
-async function uploadable(file: File): Promise<Blob> {
+export async function uploadable(file: File): Promise<Blob> {
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) return file;
   const scale = Math.min(1, UPLOAD_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
@@ -271,9 +271,11 @@ function Choice<T extends string>({
 }
 
 function Grid({ pictures, busy, onPick }: { pictures: { url: string; title: string }[]; busy: string | null; onPick: (url: string) => void }) {
+  // Pictures that wouldn't load are hidden through state: removing them from the page behind React's back breaks the next render.
+  const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   return (
     <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-      {pictures.map(({ url, title }) => (
+      {pictures.filter(({ url }) => !broken.has(url)).map(({ url, title }) => (
         <li key={url}>
           <button
             type="button"
@@ -287,7 +289,7 @@ function Grid({ pictures, busy, onPick }: { pictures: { url: string; title: stri
               alt={title || "A picture"}
               loading="lazy"
               className="aspect-[8/5] w-full object-cover"
-              onError={(event) => event.currentTarget.closest("li")?.remove()}
+              onError={() => setBroken((all) => new Set(all).add(url))}
             />
             <span className="absolute inset-x-0 bottom-0 bg-black/60 px-2 py-1 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100">
               {busy === url ? "Using…" : "Use this"}

@@ -75,7 +75,10 @@ export function createDraftWriter(options: {
 
   /** A rewrite keeps its picture. A new post looks for one while the AI writes, so it adds no waiting. */
   async function findPicture(userId: string, post: Post, hints: PictureHints | null): Promise<FoundPicture | null> {
-    if (post.card?.picture) return { picture: post.card.picture, ...(post.card.pictureLabel && { pictureLabel: post.card.pictureLabel }) };
+    if (post.card?.picture) {
+      const { picture, pictureLabel, pictureStyle, pictureFocus } = post.card;
+      return { picture, ...(pictureLabel && { pictureLabel }), ...(pictureStyle && { pictureStyle }), ...(pictureFocus && { pictureFocus }) };
+    }
     if (!hints || !options.pictures) return null;
     return options.pictures.find(userId, hints).catch((error) => {
       console.error("Could not find a picture:", (error as Error).message);

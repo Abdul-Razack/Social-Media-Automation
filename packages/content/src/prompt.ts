@@ -70,7 +70,7 @@ export function buildPrompt({ material, preferences, settings, note, now }: Draf
   const prompt = [
     `Write a post about ${KINDS[material.kind] ?? "this"}. Today is ${day(now)}.`,
     `<${tag}>\nTitle: ${hide(material.title)}\n\n${text.slice(0, settings.maxSourceLength)}\n</${tag}>`,
-    note && `The writer asks for this change: ${hide(note)}`,
+    note && `The writer's instructions for this post. Follow them, as long as the source supports them: ${hide(note)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -1,8 +1,11 @@
-import { SearchError, searchImages, searchOne, SourceError, type ReadAnySource, type SearchResult } from "@social/sources";
+import { matchesWords, SearchError, searchImages, searchOne, SourceError, type ImageResult, type ReadAnySource, type SearchResult } from "@social/sources";
 import type { SearchPlace, WebSearchService } from "@social/sources/catalog";
 import { SearchKeyError, type SearchKeyStore } from "./search-keys.ts";
 
 const PREVIEW_LENGTH = 6000;
+/** A careful picture search takes several seconds, so going back to one shouldn't. */
+const IMAGES_KEEP_MS = 30 * 60 * 1000;
+const IMAGES_KEEP_MOST = 200;
 
 /**
  * Searches for things to post about, in the places the user picks, and shows
@@ -24,6 +27,7 @@ export function createContentSearch(options: {
     signal,
   });
 
+  const foundImages = new Map<string, { images: Array<ImageResult & { matches: boolean }>; at: number }>();
   return {
     async search(userId: string, { query, places, newest }: { query: string; places: SearchPlace[]; newest: boolean }) {
       const [githubToken, webKey] = await Promise.all([
@@ -74,9 +78,17 @@ export function createContentSearch(options: {
 
     /** Pictures from the web for a post, with the user's own key. */
     async images(userId: string, query: string) {
+      const key = `${userId}:${query.trim().toLowerCase().replace(/\s+/g, " ")}`;
+      const known = foundImages.get(key);
+      if (known && Date.now() - known.at < IMAGES_KEEP_MS) return { images: known.images, problem: null };
       const webKey = await options.keys.get(userId);
       try {
-        return { images: await searchImages(query, { ...context(AbortSignal.timeout(options.timeoutMs)), webKey }), problem: null };
+        const found = await searchImages(query, { ...context(AbortSignal.timeout(options.timeoutMs)), webKey });
+        // Says which ones are really of what was searched for, so the page can say when none are.
+        const images = found.map((image) => ({ ...image, matches: matchesWords(query, image) }));
+        if (foundImages.size >= IMAGES_KEEP_MOST) foundImages.delete(foundImages.keys().next().value!);
+        foundImages.set(key, { images, at: Date.now() });
+        return { images, problem: null };
       } catch (error) {
         if (!(error instanceof SearchError)) throw error;
         return { images: [], problem: error.message };

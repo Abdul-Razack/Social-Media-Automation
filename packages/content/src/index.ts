@@ -4,6 +4,7 @@ import { buildPrompt, describeProblems } from "./prompt.ts";
 import type { Draft, DraftRequest, Problem } from "./types.ts";
 
 export { checkPost, composePost } from "./checks.ts";
+export { hideNames } from "./prompt.ts";
 export * from "./preferences.ts";
 export * from "./types.ts";
 

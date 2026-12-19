@@ -21,7 +21,7 @@ export default async function PostsPage({ searchParams }: { searchParams: Promis
   const tab: Tab = TABS.find((name) => name === query.tab) ?? "review";
   const page = Math.min(Math.max(Math.trunc(Number(query.page)) || 1, 1), 1000);
 
-  const [user, open, schedule, { sources }, connections, review, skipped] = await Promise.all([
+  const [, open, schedule, { sources }, connections, review, skipped] = await Promise.all([
     requireUser(),
     getOpenPosts(tab === "review" ? page : 1),
     getSchedule(),
@@ -60,7 +60,7 @@ export default async function PostsPage({ searchParams }: { searchParams: Promis
       <PageHeader
         title="Posts"
         description="Read and approve your drafts. Approved posts go out by themselves at your posting times."
-        actions={<WriteDrafts sources={sources} unusedItems={open.unusedItems} maxBatch={open.maxBatch} hasKey={connections.length > 0} />}
+        actions={<WriteDrafts ready={connections.length > 0 && sources.length > 0} />}
       />
       <AutoRefresh active={isBusy} />
 
@@ -95,10 +95,10 @@ export default async function PostsPage({ searchParams }: { searchParams: Promis
                 : "Write some drafts now, or turn on the weekly review on the Calendar page."}
             </EmptyState>
           ) : (
-            <ul className="grid max-w-3xl gap-5">
+            <ul className="grid max-w-4xl gap-4">
               {open.posts.map((post) => (
                 // A changed post starts fresh, so old text never stays in the form.
-                <DraftCard key={`${post.id}:${post.updatedAt}`} post={post} author={user.name} />
+                <DraftCard key={`${post.id}:${post.updatedAt}`} post={post} />
               ))}
             </ul>
           )}
@@ -156,9 +156,9 @@ export default async function PostsPage({ searchParams }: { searchParams: Promis
 
       {tab === "skipped" &&
         (skipped && skipped.posts.length > 0 ? (
-          <ul aria-label="Skipped posts" className="grid max-w-3xl gap-5">
+          <ul aria-label="Skipped posts" className="grid max-w-4xl gap-4">
             {skipped.posts.map((post) => (
-              <DraftCard key={`${post.id}:${post.updatedAt}`} post={post} author={user.name} />
+              <DraftCard key={`${post.id}:${post.updatedAt}`} post={post} />
             ))}
           </ul>
         ) : (

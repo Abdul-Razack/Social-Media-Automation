@@ -229,11 +229,54 @@ export async function searchImages(query: string, context: SearchContext): Promi
   const body = await ask(context, "https://api.tavily.com/search", {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ query, max_results: 5, include_images: true, include_image_descriptions: true }),
+    // Deeper search reads more pages, so there are more pictures to choose the closest from.
+    body: JSON.stringify({ query, search_depth: "advanced", max_results: 10, include_images: true, include_image_descriptions: true }),
   }, "Tavily");
   const images = Array.isArray(body?.images) ? (body.images as unknown[]) : [];
+  return closestFirst(
+    query,
+    images
+      .map((image) => (typeof image === "string" ? { url: image, description: "" } : (image as { url?: unknown; description?: unknown })))
+      .filter((image): image is { url: string; description?: unknown } => isWebLink(image.url))
+      .map((image) => ({ url: image.url, title: clean(image.description, 160), page: null })),
+  );
+}
+
+/**
+ * Tavily's pictures come from the pages it found, not from a picture search, so some are
+ * off the topic. The ones whose description or address shares the most words go first.
+ */
+export function closestFirst<T extends { url: string; title: string }>(query: string, images: T[]): T[] {
+  const score = (image: T) => sharedWords(query, image).shared;
   return images
-    .map((image) => (typeof image === "string" ? { url: image, description: "" } : (image as { url?: unknown; description?: unknown })))
-    .filter((image): image is { url: string; description?: unknown } => isWebLink(image.url))
-    .map((image) => ({ url: image.url, title: clean(image.description, 160), page: null }));
+    .map((image, index) => ({ image, index, score: score(image) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ image }) => image);
+}
+
+/** The query's words, "SmatelSoftware" split into two, and how many of them a picture's description or address has. */
+function sharedWords(query: string, { url, title }: { url: string; title: string }) {
+  const words = [
+    ...new Set(
+      query
+        .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length > 2),
+    ),
+  ];
+  let address = url;
+  try {
+    address = decodeURIComponent(url);
+  } catch {
+    // A broken escape in the address: its plain text will do.
+  }
+  const text = `${title} ${address}`.toLowerCase();
+  return { shared: words.filter((word) => text.includes(word)).length, total: words.length };
+}
+
+/** True when a picture's description or address has at least half the words searched for. */
+export function matchesWords(query: string, image: { url: string; title: string }) {
+  const { shared, total } = sharedWords(query, image);
+  return total > 0 && shared * 2 >= total;
 }

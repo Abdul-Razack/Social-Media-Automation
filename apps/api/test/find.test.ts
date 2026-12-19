@@ -35,6 +35,9 @@ const search: typeof fetch = async (input, init) => {
   }
   if (host === "api.search.brave.com") {
     if (new Headers(init?.headers).get("x-subscription-token") !== BRAVE_KEY) return json({}, 401);
+    if (url.includes("/images/")) {
+      return json({ results: [{ title: "Team at work", url: "https://pics.example/page", properties: { url: "https://pics.example/team.jpg" } }] });
+    }
     return json({ web: { results: [{ title: "Azure news", url: "https://news.example/azure", description: "<strong>Azure</strong> news" }] } });
   }
   return json({}, 404);
@@ -171,5 +174,20 @@ describe("looking at a result, and using it", () => {
   it("explains when no picture of a page can be taken", async () => {
     const response = await t.call("GET", `/api/find/screenshot?url=${encodeURIComponent("https://blog.example/azure")}`, { cookie: asha.cookie });
     expect(response.status).toBe(404);
+  });
+});
+
+describe("searching for pictures", () => {
+  it("remembers a search for a while, so going back to it is instant", async () => {
+    expect((await saveKey(BRAVE_KEY)).status).toBe(200);
+    const pictures = (q: string, user = asha) => t.call("GET", `/api/pictures/search?q=${encodeURIComponent(q)}`, { cookie: user.cookie });
+    const first = (await pictures("team at work")).json();
+    expect(first).toMatchObject({ images: [{ url: "https://pics.example/team.jpg", matches: true }], problem: null });
+    const asks = () => asked.filter(({ url }) => url.includes("/images/")).length;
+    expect(asks()).toBe(1);
+    expect((await pictures("  Team   at WORK ")).json()).toEqual(first);
+    expect(asks()).toBe(1);
+    // Each person's searches are their own, with their own key.
+    expect((await pictures("team at work", bilal)).json().problem).toMatch(/key/i);
   });
 });

@@ -61,7 +61,7 @@ export default async function HomePage() {
               ? `You're all caught up. ${schedule.upcoming.length} ${schedule.upcoming.length === 1 ? "post is" : "posts are"} scheduled.`
               : "Here's what's happening with your posts."
         }
-        actions={keys.length > 0 && sources.length > 0 && <WriteDrafts sources={sources} unusedItems={open.unusedItems} maxBatch={open.maxBatch} hasKey />}
+        actions={keys.length > 0 && sources.length > 0 && <WriteDrafts ready />}
       />
 
       {nextSetup && (

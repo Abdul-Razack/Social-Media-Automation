@@ -41,6 +41,15 @@ const read: SourceSetup["read"] = async (type, { address }) => {
 const answer = (body = "Planning first pays off.", extra: object = {}) =>
   JSON.stringify({ hooks: ["One.", "Two.", "Three."], body, hashtags: ["Azure"], cardText: "Plan first.", ...extra });
 const ai = { reply: answer(), fails: null as AiErrorKind | null, requests: [] as GenerateRequest[] };
+/** Answers like an AI provider, with whatever the test set. */
+const fakeGroq = {
+  listModels: async () => [],
+  generate: async (request: GenerateRequest) => {
+    ai.requests.push(request);
+    if (ai.fails) throw new AiError(ai.fails);
+    return { text: ai.reply, inputTokens: 1, outputTokens: 1 };
+  },
+};
 /** A pretend picture finder: it has a screenshot for any repo with a website. */
 const pictures = { saved: "", asked: [] as PictureHints[] };
 /** Pretend pictures on the web, by link. */
@@ -53,7 +62,7 @@ let asha: { cookie: string; id: string };
 let bilal: { cookie: string; id: string };
 
 beforeAll(async () => {
-  t = await startTestApp({ read, pictures: web });
+  t = await startTestApp({ read, pictures: web, aiClients: { groq: fakeGroq } });
   const preferences = createPreferenceStore(t.db, t.drafts.preferenceLimits);
   store = createPostStore({ db: t.db, preferences, setup: t.drafts, schedule: createSchedule({ db: t.db, limits: TEST_PUBLISHING }) });
   write = createDraftWriter({
@@ -66,16 +75,7 @@ beforeAll(async () => {
     },
     writer: createWriter({
       store: createConnectionStore(t.db, t.vault),
-      clients: {
-        groq: {
-          listModels: async () => [],
-          generate: async (request) => {
-            ai.requests.push(request);
-            if (ai.fails) throw new AiError(ai.fails);
-            return { text: ai.reply, inputTokens: 1, outputTokens: 1 };
-          },
-        },
-      },
+      clients: { groq: fakeGroq },
     }),
   });
   const join = async (name: string) => {
@@ -128,6 +128,64 @@ describe("starting drafts", () => {
     const { posts } = (await call("POST", "/api/posts", { count: 2 })).json();
     expect(posts.map((p: any) => p.writing)).toEqual(["writing", "writing"]);
     expect(t.queued.map((q) => q.id).sort()).toEqual(posts.map((p: any) => p.id).sort());
+  });
+
+  it("gives each draft its own instructions, and keeps them in the order asked", async () => {
+    await addSource("a", [1, 2, 3].map((n) => article(`${n}`, { publishedAt: new Date(Date.UTC(2026, 11, 10 - n)) })));
+    const { posts } = (await call("POST", "/api/posts", { count: 3, notes: ["Tell it as a story", "", "Three short tips"] })).json();
+    expect(posts.map((p: any) => p.source?.title ?? p.id)).toHaveLength(3);
+    const saved = await t.db.select().from(schema.posts).orderBy(schema.posts.createdAt);
+    expect(saved.map((post) => post.id)).toEqual(posts.map((p: any) => p.id));
+    expect(saved.map((post) => post.note)).toEqual(["Tell it as a story", null, "Three short tips"]);
+    for (const { id } of posts) await write(asha.id, id);
+    const prompts = ai.requests.map((request) => request.prompt);
+    expect(prompts[0]).toContain("Title 1");
+    expect(prompts[0]).toContain("Tell it as a story");
+    expect(prompts[1]).not.toContain("instructions for this post");
+    expect(prompts[2]).toContain("Three short tips");
+    // Written, the note is done with: a plain rewrite later starts fresh.
+    expect((await t.db.select().from(schema.posts)).every((post) => post.note === null)).toBe(true);
+    const open = await list();
+    expect(open.posts.map((p: any) => p.id)).toEqual(posts.map((p: any) => p.id));
+    expect((await call("POST", "/api/posts", { count: 1, notes: ["x".repeat(501)] })).status).toBe(400);
+  });
+
+  it("shows what the next posts would be about, without using anything up", async () => {
+    await addSource("busy", [1, 2].map((n) => article(`busy${n}`, { publishedAt: new Date(Date.UTC(2026, 11, 10 + n)) })));
+    const quiet = await addSource("quiet", [article("quiet1", { publishedAt: new Date("2026-10-01T00:00:00Z") })]);
+    const { topics } = (await call("GET", "/api/posts/topics")).json();
+    expect(topics.map((topic: any) => topic.title)).toEqual(["Title busy2", "Title quiet1", "Title busy1"]);
+    expect(topics[0]).toMatchObject({ url: "https://site.test/busy2", sourceName: expect.any(String) });
+    expect((await call("GET", `/api/posts/topics?sourceId=${quiet}`)).json().topics.map((topic: any) => topic.title)).toEqual(["Title quiet1"]);
+    expect(Object.values(await itemsByTitle()).every((item) => item.usedAt === null)).toBe(true);
+    expect((await call("GET", "/api/posts/topics", undefined, bilal)).json().topics).toEqual([]);
+  });
+
+  it("writes about the topics chosen, in that order, each with its own instructions", async () => {
+    await addSource("a", [article("1"), article("2"), article("3")]);
+    const ids = Object.fromEntries(Object.values(await itemsByTitle()).map((item) => [item.title, item.id]));
+    const response = await call("POST", "/api/posts", {
+      chosen: [{ itemId: ids["Title 3"], note: "Tell it as a story" }, { itemId: ids["Title 1"] }],
+    });
+    expect(response.status, response.text).toBe(201);
+    const { posts } = response.json();
+    for (const { id } of posts) await write(asha.id, id);
+    expect(ai.requests[0]!.prompt).toContain("Title 3");
+    expect(ai.requests[0]!.prompt).toContain("Tell it as a story");
+    expect(ai.requests[1]!.prompt).toContain("Title 1");
+    expect((await list()).posts.map((post: any) => post.id)).toEqual(posts.map((post: any) => post.id));
+    expect((await call("GET", "/api/posts/topics")).json().topics.map((topic: any) => topic.title)).toEqual(["Title 2"]);
+
+    // A used topic, someone else's, or the same one twice: nothing is started.
+    const before = (await t.db.select().from(schema.posts)).length;
+    for (const chosen of [[{ itemId: ids["Title 2"] }, { itemId: ids["Title 3"] }], [{ itemId: ids["Title 2"] }, { itemId: ids["Title 2"] }]]) {
+      const refused = await call("POST", "/api/posts", { chosen });
+      expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
+      expect(refused.status).toBeLessThan(500);
+    }
+    expect((await call("POST", "/api/posts", { chosen: [{ itemId: ids["Title 2"] }] }, bilal)).status).toBeGreaterThanOrEqual(400);
+    expect(await t.db.select().from(schema.posts)).toHaveLength(before);
+    expect((await itemsByTitle())["Title 2"]!.usedAt).toBeNull();
   });
 
   it("takes turns between sources, newest first, and never uses an item twice", async () => {
@@ -187,6 +245,9 @@ describe("writing", () => {
     });
     const card = await call("GET", `/api/posts/${post.id}/card.jpg`);
     expect([card.status, card.headers["content-type"]]).toEqual([200, "image/jpeg"]);
+    const small = await call("GET", `/api/posts/${post.id}/card.jpg?size=small`);
+    expect([small.status, small.headers["content-type"]]).toEqual([200, "image/jpeg"]);
+    expect(Number(small.headers["content-length"])).toBeLessThan(Number(card.headers["content-length"]));
     const part = await t.call("GET", `/api/posts/${post.id}/video.mp4`, { cookie: asha.cookie, headers: { range: "bytes=0-99" } });
     expect([part.status, part.headers["content-length"]]).toEqual([206, "100"]);
     const past = await t.call("GET", `/api/posts/${post.id}/video.mp4`, { cookie: asha.cookie, headers: { range: "bytes=999999999-" } });
@@ -392,11 +453,99 @@ describe("changing a draft", () => {
       expect(other.status).toBe(404);
     });
 
+    it("takes a picture, or no picture, chosen before the post is written", async () => {
+      await addSource("a", [article("1"), article("2"), article("3")]);
+      const ids = Object.fromEntries(Object.values(await itemsByTitle()).map((item) => [item.title, item.id]));
+      const sent = await t.call("POST", "/api/pictures/upload", {
+        cookie: asha.cookie, body: Buffer.from(web["https://pics.example/team.jpg"]!), headers: { "content-type": "image/jpeg" },
+      });
+      expect(sent.status, sent.text).toBe(201);
+      const { picture } = sent.json();
+      expect(picture).toMatch(/^pic-[a-f\d]{64}\.jpg$/);
+      const notPicture = await t.call("POST", "/api/pictures/upload", {
+        cookie: asha.cookie, body: Buffer.from("not a picture"), headers: { "content-type": "image/jpeg" },
+      });
+      expect(notPicture.status).toBe(422);
+      const expired = await call("POST", "/api/posts", { chosen: [{ itemId: ids["Title 1"], picture: `pic-${"0".repeat(64)}.jpg` }] });
+      expect(expired.status).toBe(422);
+
+      const started = await call("POST", "/api/posts", {
+        chosen: [
+          { itemId: ids["Title 1"], picture, pictureStyle: "full" },
+          { itemId: ids["Title 2"], picture: "none" },
+          { itemId: ids["Title 3"] },
+        ],
+      });
+      expect(started.status, started.text).toBe(201);
+      // Kept by the hourly clean-up while the post is still being written.
+      expect((await t.db.select().from(schema.posts)).some((post) => post.card?.picture === picture)).toBe(true);
+      for (const { id } of started.json().posts) await write(asha.id, id);
+      const [own, none] = (await list()).posts;
+      expect(own).toMatchObject({ picture: true, pictureStyle: "full", cardText: "Plan first." });
+      expect(none.picture).not.toBe(true);
+      expect(none.cardText).toBe("Plan first.");
+
+      // A picture picked from the web is kept as a link, and checked first.
+      await addSource("b", [article("4"), article("5")]);
+      const more = Object.fromEntries(Object.values(await itemsByTitle()).map((item) => [item.title, item.id]));
+      const dead = await call("POST", "/api/posts", { chosen: [{ itemId: more["Title 4"], picture: "https://pics.example/gone.jpg" }] });
+      expect(dead.status).toBe(422);
+      expect((await call("POST", "/api/posts", { chosen: [{ itemId: more["Title 4"], picture: "http://pics.example/team.jpg" }] })).status).toBe(400);
+      const linked = await call("POST", "/api/posts", { chosen: [{ itemId: more["Title 4"], picture: "https://pics.example/team.jpg" }] });
+      expect(linked.status, linked.text).toBe(201);
+      await write(asha.id, linked.json().posts[0].id);
+      const saved = (await t.db.select().from(schema.posts)).find((post) => post.id === linked.json().posts[0].id)!;
+      expect(saved.card).toMatchObject({ picture: "https://pics.example/team.jpg", text: "Plan first." });
+    });
+
     it("shows small previews of web pictures, and asks for a key to search for them", async () => {
       const preview = await call("GET", `/api/pictures/preview?url=${encodeURIComponent("https://pics.example/team.jpg")}`);
       expect([preview.status, preview.headers["content-type"]]).toEqual([200, "image/jpeg"]);
+      const large = await call("GET", `/api/pictures/preview?size=large&url=${encodeURIComponent("https://pics.example/team.jpg")}`);
+      expect(large.status).toBe(200);
+      expect(Number(large.headers["content-length"])).toBeGreaterThan(Number(preview.headers["content-length"]));
       expect((await call("GET", `/api/pictures/preview?url=${encodeURIComponent("https://pics.example/missing.jpg")}`)).status).toBe(404);
       expect((await call("GET", "/api/pictures/search?q=team")).json().problem).toMatch(/Save a web search key/);
+    });
+
+    it("shows a topic's own pictures before the post is made, and keeps a screenshot's address", async () => {
+      await addSource("a", [article("1", { media: [{ url: "https://shown.example/s.png", kind: "image" }] })]);
+      const { topics } = (await call("GET", "/api/posts/topics")).json();
+      const choices = await call("GET", `/api/posts/topics/${topics[0].id}/pictures`);
+      expect(choices.status, choices.text).toBe(200);
+      expect(choices.json()).toMatchObject({ pictures: [{ url: "https://shown.example/s.png" }], website: null });
+      expect((await call("GET", `/api/posts/topics/${topics[0].id}/pictures`, undefined, bilal)).status).toBe(404);
+      const shot = await call("POST", `/api/posts/topics/${topics[0].id}/screenshot`);
+      expect([shot.status, shot.json().message]).toEqual([422, expect.stringMatching(/no website/)]);
+
+      // A kept screenshot can be previewed, and used with its address in the frame.
+      const preview = await call("GET", `/api/pictures/preview?url=${pictures.saved}`);
+      expect(preview.status).toBe(200);
+      const started = await call("POST", "/api/posts", { chosen: [{ itemId: topics[0].id, picture: pictures.saved, pictureLabel: "shop.example" }] });
+      expect(started.status, started.text).toBe(201);
+      await write(asha.id, started.json().posts[0].id);
+      expect((await list()).posts[0]).toMatchObject({ picture: true, pictureLabel: "shop.example" });
+    });
+
+    it("asks the AI for picture searches about a topic, without client names", async () => {
+      await t.call("PUT", "/api/preferences", { cookie: asha.cookie, body: { clientNames: ["Contoso"] } });
+      await addSource("a", [article("1", { title: "Contoso payroll app" }), article("2", { title: "Shift planner" })]);
+      const { topics } = (await call("GET", "/api/posts/topics")).json();
+      const payroll = topics.find(({ title }: { title: string }) => title.includes("payroll"));
+      const planner = topics.find(({ title }: { title: string }) => title.includes("planner"));
+      ai.reply = 'Here you go: ["HR dashboard on a laptop", "team checking payslips", "HR dashboard on a laptop", 7, "x"]';
+      const ideas = await call("GET", `/api/posts/topics/${payroll.id}/picture-ideas`);
+      expect(ideas.json()).toEqual({ ideas: ["HR dashboard on a laptop", "team checking payslips"], problem: null });
+      expect(ai.requests.at(-1)!.prompt).not.toContain("Contoso");
+      // Asked once: coming back to the topic doesn't wait for the AI again.
+      const asked = ai.requests.length;
+      ai.reply = '["something else"]';
+      expect((await call("GET", `/api/posts/topics/${payroll.id}/picture-ideas`)).json().ideas).toEqual(["HR dashboard on a laptop", "team checking payslips"]);
+      expect(ai.requests.length).toBe(asked);
+      ai.fails = "invalid_key";
+      expect((await call("GET", `/api/posts/topics/${planner.id}/picture-ideas`)).json()).toMatchObject({ ideas: [], problem: expect.any(String) });
+      ai.fails = null;
+      expect((await call("GET", `/api/posts/topics/${payroll.id}/picture-ideas`, undefined, bilal)).status).toBe(404);
     });
 
     it("explains when there's no website to photograph", async () => {

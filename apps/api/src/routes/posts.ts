@@ -67,6 +67,15 @@ export function mediaRoute(app: FastifyInstance, { store, setup, links }: { stor
   });
 }
 
+/** What the next posts could be about: up to 60, from one source or all. */
+const topicsQuery = z.object({
+  sourceId: z.uuid().optional().catch(undefined),
+  limit: z.coerce.number().int().min(1).max(60).catch(30),
+});
+
+/** `size=small` is for lists; anything else gets the full card. */
+const cardQuery = z.object({ size: z.enum(["small"]).optional() }).catch({});
+
 /** Registered behind the login check in app.ts. */
 export function postRoutes(
   app: FastifyInstance,
@@ -81,11 +90,36 @@ export function postRoutes(
   const { store, preferences, setup } = options;
   const { maxBatch } = setup.limits;
   const countMessage = `Ask for 1 to ${maxBatch} drafts at a time.`;
+  const note = z.string().trim().max(500, "Use 500 characters or fewer.");
   const startBody = z.union([
     z.object({ itemId: z.uuid() }),
     z.object({
+      chosen: z
+        .array(
+          z.object({
+            itemId: z.uuid(),
+            note: note.optional(),
+            /** "none" for the quote card, a picture uploaded first, or a link to one. Left out, one is found. */
+            picture: z
+              .union([
+                z.literal("none"),
+                z.string().regex(/^pic-[a-f\d]{64}\.jpg$/, "Upload the picture again."),
+                z.string().max(2000).regex(/^https:\/\/\S+$/i, "Use a picture link that starts with https://"),
+              ])
+              .optional(),
+            pictureStyle: z.enum(["window", "full"]).optional(),
+            /** For the browser frame's address bar, with a website screenshot. */
+            pictureLabel: z.string().trim().max(60).optional(),
+          }),
+        )
+        .min(1, countMessage)
+        .max(maxBatch, countMessage),
+    }),
+    z.object({
       count: z.number(countMessage).int(countMessage).min(1, countMessage).max(maxBatch, countMessage),
       sourceId: z.uuid().optional(),
+      /** What each draft should be like, in order: the first note is for the first draft. */
+      notes: z.array(note).max(maxBatch).optional(),
     }),
   ], countMessage);
 
@@ -129,9 +163,29 @@ export function postRoutes(
       await enqueue(request, [post]);
       return reply.status(201).send({ posts: [post] });
     }
+    if ("chosen" in input) {
+      for (const { picture } of input.chosen) {
+        if (!picture || picture === "none") continue;
+        if (picture.startsWith("https://")) {
+          if (!(await setup.media.canShow(picture))) {
+            return reply.status(422).send({ message: "One of the pictures you picked can't be opened any more. Pick another one." });
+          }
+        } else if (!(await setup.media.hasPicture(picture))) {
+          return reply.status(422).send({ message: "A picture you uploaded has expired. Upload it again." });
+        }
+      }
+      const posts = await store.startChosen(request.user.id, input.chosen);
+      await enqueue(request, posts);
+      return reply.status(201).send({ posts });
+    }
     const posts = await store.start(request.user.id, input);
     await enqueue(request, posts);
     return reply.status(201).send({ posts });
+  });
+
+  app.get("/api/posts/topics", async (request) => {
+    const { sourceId, limit } = topicsQuery.parse(request.query);
+    return { topics: await store.topics(request.user.id, { sourceId, limit }) };
   });
 
   app.patch("/api/posts/:id", async (request, reply) => {
@@ -164,7 +218,9 @@ export function postRoutes(
 
   app.get("/api/posts/:id/card.jpg", async (request, reply) => {
     const card = await findCard(request);
-    return card ? sendFile(request, reply, await setup.media.card(card), "image/jpeg") : notFound(reply);
+    if (!card) return notFound(reply);
+    const { size } = cardQuery.parse(request.query);
+    return sendFile(request, reply, await (size === "small" ? setup.media.smallCard(card) : setup.media.card(card)), "image/jpeg");
   });
 
   app.get("/api/posts/:id/video.mp4", async (request, reply) => {

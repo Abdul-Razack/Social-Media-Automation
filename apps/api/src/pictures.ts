@@ -19,6 +19,9 @@ export interface FoundPicture {
   picture: string;
   /** For the frame's address bar. */
   pictureLabel?: string;
+  /** Only when the user chose it; a found picture is shown in a window. */
+  pictureStyle?: "window" | "full";
+  pictureFocus?: "top" | "center" | "bottom";
 }
 
 const SCREENSHOT_KEEP_MS = 12 * 3_600_000;

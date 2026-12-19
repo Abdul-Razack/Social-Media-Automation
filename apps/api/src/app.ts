@@ -39,6 +39,7 @@ import { createBrowserGuard } from "./pictures.ts";
 import { createSearchKeyStore } from "./search-keys.ts";
 import { createGithubTokenStore } from "./github-tokens.ts";
 import { createTelegramLinks } from "./telegram-links.ts";
+import { createPictureIdeas } from "./picture-ideas.ts";
 import { createWriter } from "./writer.ts";
 
 export interface SignedInUser {
@@ -175,7 +176,10 @@ export async function buildApp(options: AppOptions) {
     const searchKeys = createSearchKeyStore({ db: options.db, vault: options.vault, check: search.checkKey });
     const browserGuard = createBrowserGuard({ blockedHosts: options.sources.blockedHosts, allowPrivateNetwork: options.allowPrivateNetwork });
     findRoutes(secured, { search, keys: searchKeys, sources: sourceStore, media: options.drafts.media, allow: browserGuard });
-    pictureRoutes(secured, { store: posts, media: options.drafts.media, search, allow: browserGuard });
+    pictureRoutes(secured, {
+      store: posts, media: options.drafts.media, search, allow: browserGuard,
+      ideas: createPictureIdeas({ db: options.db, writer, preferences }),
+    });
     accountRoutes(secured, { store: accounts, plan: schedule.planNow });
     const plans = createPlanStore({ db: options.db, schedule, limits: options.plans });
     const reviews = createReviewStore({ db: options.db, posts, limits: options.reviews, plans });
