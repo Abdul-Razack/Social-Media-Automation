@@ -230,6 +230,42 @@ describe("writing with a backup", () => {
     expect(result).toMatchObject({ text: "Second try", skipped: [] });
   });
 
+  it.each<AiErrorKind>(["quota", "rate_limited", "unavailable"])(
+    "writes with the same key's fast model when the chosen one answers %s",
+    async (kind) => {
+      await addBoth();
+      const userId = (await t.call("GET", "/api/me", { cookie })).json().user.id;
+      const models: string[] = [];
+      const writer = createWriter({
+        store: createConnectionStore(t.db, t.vault),
+        clients: {
+          gemini: {
+            ...gemini.client,
+            generate: async ({ model }) => {
+              models.push(model);
+              if (model === "gemini-4-hydrogen") throw new AiError(kind);
+              return { text: "Fast", inputTokens: 1, outputTokens: 1 };
+            },
+          },
+          groq: groq.client,
+        },
+      });
+      const result = await writer.write(userId, { prompt: "Hi" }, { retryDelayMs: 1 });
+      expect(result).toMatchObject({ text: "Fast", label: "My Gemini", model: "gemini-flash-lite-latest", skipped: [] });
+      // Straight to the fast model: another try on a busy one only loses time.
+      expect(models).toEqual(["gemini-4-hydrogen", "gemini-flash-lite-latest"]);
+      expect(groq.keys).toEqual([]);
+      expect((await list())[0]).toMatchObject({ status: "working", model: "gemini-4-hydrogen" });
+    },
+  );
+
+  it("doesn't try the fast model for a key that's refused", async () => {
+    await addBoth();
+    gemini.fails = "invalid_key";
+    expect((await tryIt()).json().label).toBe("My Groq");
+    expect(gemini.models).toEqual(["gemini-4-hydrogen"]);
+  });
+
   it("moves on when a provider hangs", async () => {
     await addBoth();
     const userId = (await t.call("GET", "/api/me", { cookie })).json().user.id;

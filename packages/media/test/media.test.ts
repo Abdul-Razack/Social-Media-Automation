@@ -18,8 +18,9 @@ const media = (ffmpegPath = "ffmpeg") => createMedia({ folder, ffmpegPath, secon
 it("makes a JPEG of the chosen size, in the chosen colours", async () => {
   const path = await media().card(card);
   expect(await sharp(path).metadata()).toMatchObject({ format: "jpeg", width: 1080, height: 1350 });
-  const { data } = await sharp(path).raw().toBuffer({ resolveWithObject: true });
-  expect([...data.subarray(0, 3)].map((value, i) => Math.abs(value - [0x14, 0x26, 0x1c][i]!) < 4)).toEqual([true, true, true]);
+  // A gradient and a glow are laid over the colour, so on average it stays close to it.
+  const { channels } = await sharp(path).stats();
+  expect(channels.slice(0, 3).map(({ mean }, i) => Math.abs(mean - [0x14, 0x26, 0x1c][i]!) < 20)).toEqual([true, true, true]);
 });
 
 it.each(["word ".repeat(40), "x".repeat(200), "<b>&amp; </span>", "🚀", " "])("handles %s", async (text) => {

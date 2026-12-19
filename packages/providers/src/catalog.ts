@@ -9,6 +9,9 @@ export const AI_PROVIDERS = [
     name: "Google Gemini",
     model: "gemini-4-hydrogen",
     modelName: "Gemini 4 Hydrogen",
+    // Tried with the same key when the chosen model is busy or out of its free limit. Each model has its own
+    // limit, and this one answers a post in about 2 seconds. Checked Dec 19, 2026.
+    fastModel: "gemini-flash-lite-latest",
     keyUrl: "https://aistudio.google.com/apikey",
     keySite: "Google AI Studio",
     // https://ai.google.dev/gemini-api/docs/pricing
@@ -19,6 +22,7 @@ export const AI_PROVIDERS = [
     name: "Groq",
     model: "openai/gpt-oss-120b",
     modelName: "GPT-OSS 120B",
+    fastModel: null,
     keyUrl: "https://console.groq.com/keys",
     keySite: "Groq Console",
     notice: null,

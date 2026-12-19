@@ -70,7 +70,8 @@ export function createDraftWriter(options: {
     let writtenBy = "";
     const draft = await createDraft(
       async (request) => {
-        const result = await options.writer.write(userId, request);
+        // A model that hangs is left sooner, as the fast one or the next key usually answers in seconds.
+        const result = await options.writer.write(userId, request, { attemptTimeoutMs: 30_000 });
         writtenBy = `${result.label} (${result.model})`;
         return result.text;
       },

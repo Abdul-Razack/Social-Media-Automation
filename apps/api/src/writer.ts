@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { AiError, type AiClients, type AiErrorKind } from "@social/providers";
+import { AiError, findProvider, type AiClients, type AiErrorKind } from "@social/providers";
 import type { ConnectionStore, PublicConnection } from "./connections.ts";
 
 export interface WriteRequest {
@@ -23,6 +23,9 @@ export interface Skipped {
   kind: AiErrorKind;
   message: string;
 }
+
+/** Worth trying the provider's fast model for: the key works, the chosen model doesn't right now. */
+const BUSY: AiErrorKind[] = ["quota", "rate_limited", "unavailable", "model_unavailable"];
 
 export class NoAiConnectionError extends Error {
   override name = "NoAiConnectionError";
@@ -53,9 +56,10 @@ export function createWriter(options: {
     connection: PublicConnection,
     request: WriteRequest,
     { attemptTimeoutMs = 60_000, signal }: WriteOptions,
+    model = connection.model,
   ) {
     const client = clients[connection.provider];
-    if (!client || !connection.model) throw new AiError("model_unavailable");
+    if (!client || !model) throw new AiError("model_unavailable");
     const apiKey = await store.revealSecret(userId, connection.id);
     // Deleted in the moment between listing and using it.
     if (!apiKey) throw new AiError("invalid_key");
@@ -63,7 +67,7 @@ export function createWriter(options: {
     return client.generate({
       ...request,
       apiKey,
-      model: connection.model,
+      model,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   }
@@ -76,20 +80,32 @@ export function createWriter(options: {
 
       const skipped: Skipped[] = [];
       for (const connection of connections) {
+        const fastModel = findProvider(connection.provider)?.fastModel;
+        const backup = fastModel && fastModel !== connection.model ? fastModel : null;
+        let model = connection.model;
         for (let attempt = 0; ; attempt++) {
           try {
-            const result = await callOnce(userId, connection, request, writeOptions);
+            const result = await callOnce(userId, connection, request, writeOptions, model);
             await store.recordResult(userId, connection.id, null);
             return {
               ...result,
               connectionId: connection.id,
               label: connection.label,
-              model: connection.model,
+              model,
               skipped,
             };
           } catch (error) {
             if (!(error instanceof AiError)) throw error;
-            if (error.kind === "unavailable" && attempt < retries && !signal?.aborted) {
+            if (signal?.aborted) {
+              skipped.push({ label: connection.label, kind: error.kind, message: error.message });
+              break;
+            }
+            // A busy model answers sooner on the provider's fast one than on another try.
+            if (backup && model !== backup && BUSY.includes(error.kind)) {
+              model = backup;
+              continue;
+            }
+            if (error.kind === "unavailable" && attempt < retries && !backup) {
               // A random extra delay stops many jobs from retrying at the same moment.
               await wait(retryDelayMs * (1 + Math.random()));
               continue;

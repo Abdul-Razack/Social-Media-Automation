@@ -6,6 +6,9 @@ import { renderVideo, type VideoSettings } from "./video.ts";
 
 export { renderCard, type Card } from "./card.ts";
 
+/** Change this when the look changes, so cards and videos made before are made again. */
+const DESIGN = 2;
+
 export interface MediaSettings extends VideoSettings {
   folder: string;
 }
@@ -20,7 +23,7 @@ export function createMedia(settings: MediaSettings) {
   let lastVideo: Promise<unknown> = Promise.resolve();
 
   async function ensure(card: Card, extension: "jpg" | "mp4", make: (target: string) => Promise<unknown>) {
-    const recipe = JSON.stringify([card, extension, settings.font, extension === "mp4" && settings.seconds]);
+    const recipe = JSON.stringify([DESIGN, card, extension, settings.font, extension === "mp4" && settings.seconds]);
     const path = join(settings.folder, `${createHash("sha256").update(recipe).digest("hex")}.${extension}`);
     const exists = await stat(path).then(() => true, () => false);
     if (exists) {
